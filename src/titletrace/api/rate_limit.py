@@ -55,6 +55,28 @@ def _is_ip(value: str) -> bool:
     return True
 
 
+def _parsed(ip: str):
+    """The address, with an IPv4-mapped form reduced to the IPv4 it carries.
+
+    ::ffff:1.2.3.4 is an IPv6Address whose top 64 bits are zero, so prefix
+    grouping would file every mapped address under ::/64 and throttle unrelated
+    callers as one. Caddy sends plain IPv4 today, so this never fired, but the
+    bug is a proxy change away and over-throttling everyone is a bad way to
+    find out. ::ffff: is the form that matters, because a dual-stack system
+    reports an IPv4 connection on an IPv6 socket exactly like that.
+
+    The deprecated IPv4-compatible form, ::a.b.c.d with no ffff, still lands in
+    ::/64 and is left that way deliberately: RFC 4291 deprecated it, nothing
+    emits it, and ipaddress offers no predicate for it, so the fix would be
+    hand-rolled bit tests for a case that cannot arrive. 6to4 needs nothing,
+    since it carries the address in the bits the prefix already splits on.
+    """
+    addr = ipaddress.ip_address(ip)
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
+
+
 def bucket_for(ip: str) -> str:
     """The key an address is throttled under.
 
@@ -64,12 +86,12 @@ def bucket_for(ip: str) -> str:
     the addresses are scarce enough to be a real constraint on the caller.
     """
     try:
-        addr = ipaddress.ip_address(ip)
+        addr = _parsed(ip)
     except ValueError:
         return ip
     if addr.version == 6:
-        return f"{ipaddress.ip_network(f'{ip}/64', strict=False).network_address}/64"
-    return ip
+        return f"{ipaddress.ip_network(f'{addr}/64', strict=False).network_address}/64"
+    return str(addr)
 
 
 def network_for(ip: str) -> str:
@@ -80,11 +102,11 @@ def network_for(ip: str) -> str:
     window being the first thing an anonymous caller can fill.
     """
     try:
-        addr = ipaddress.ip_address(ip)
+        addr = _parsed(ip)
     except ValueError:
         return f"net:{ip}"
     prefix = 48 if addr.version == 6 else 24
-    net = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+    net = ipaddress.ip_network(f"{addr}/{prefix}", strict=False)
     return f"net:{net.network_address}/{prefix}"
 
 

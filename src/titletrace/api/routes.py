@@ -56,8 +56,27 @@ async def trace(req: TraceRequest, request: Request):
     if not req.address or not req.address.strip():
         raise HTTPException(status_code=422, detail="address is required")
 
-    # After the 422 on purpose: a malformed body reaches no vendor, so it should
-    # not cost anyone a slot.
+    # Same ledger the demo route uses. The quota belongs to the shared ATTOM
+    # key, not to a route, and this one was spending it uncounted: 34 anonymous
+    # requests here would empty a 200-call month and leave the demo nothing to
+    # serve live. Unlike the demo route there is no recorded mode to fall back
+    # to, so an exhausted allowance is a refusal. One status for every blocker,
+    # because a missing key and a spent quota both mean the server cannot run a
+    # live trace right now and the reason sentence says which.
+    #
+    # Ahead of the throttle, which is the order the demo route already used. The
+    # throttle exists to ration vendor calls and model spend, and neither
+    # happens before _record_live_trace below, so all this costs is one local
+    # file read. Behind the throttle it was worse than pointless: a request the
+    # ledger was going to refuse still spent the caller a slot, and once that
+    # slot ran out they got 429 "too many requests from you" for a condition
+    # that was true for everybody.
+    live, reason = _live_is_available()
+    if not live:
+        raise HTTPException(status_code=503, detail=reason)
+
+    # After the 422 and the 503 on purpose: a request that reaches no vendor
+    # should not cost anyone a slot.
     allowed, retry_after = rate_limit.check(rate_limit.client_ip(request.headers))
     if not allowed:
         raise HTTPException(
@@ -69,16 +88,6 @@ async def trace(req: TraceRequest, request: Request):
             headers={"Retry-After": str(retry_after)},
         )
 
-    # Same ledger the demo route uses. The quota belongs to the shared ATTOM
-    # key, not to a route, and this one was spending it uncounted: 34 anonymous
-    # requests here would empty a 200-call month and leave the demo nothing to
-    # serve live. Unlike the demo route there is no recorded mode to fall back
-    # to, so an exhausted allowance is a refusal. One status for every blocker,
-    # because a missing key and a spent quota both mean the server cannot run a
-    # live trace right now and the reason sentence says which.
-    live, reason = _live_is_available()
-    if not live:
-        raise HTTPException(status_code=503, detail=reason)
     # Counted before the lookups: a trace that dies partway has still spent the
     # ATTOM calls it made.
     _record_live_trace()
