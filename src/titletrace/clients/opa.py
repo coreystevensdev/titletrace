@@ -11,24 +11,19 @@ Transfers: https://data.phila.gov/resource/2upd-bkgb.json (Property Transfers)
 
 from __future__ import annotations
 
+import logging
+
 import httpx
 
-from titletrace.clients._base import get_json
+from titletrace.clients._base import as_float, as_int, get_json
 from titletrace.state import OwnerRecord, ParcelResult, TaxStatus
+
+logger = logging.getLogger(__name__)
 
 _OPA_BASE = "https://data.phila.gov/resource"
 _PARCEL_ENDPOINT = f"{_OPA_BASE}/w7rb-qrpr.json"
 _TAX_ENDPOINT = f"{_OPA_BASE}/3qem-6v3v.json"
 _TRANSFER_ENDPOINT = f"{_OPA_BASE}/2upd-bkgb.json"
-
-
-def _parse_coordinate(value) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 async def fetch_parcel_opa(
@@ -51,13 +46,13 @@ async def fetch_parcel_opa(
         state="PA",
         zip_code=r.get("zip_code", ""),
         owner_name=r.get("owner_1"),
-        lot_size_sqft=float(r["total_area"]) if r.get("total_area") else None,
-        year_built=int(r["year_built"]) if r.get("year_built") else None,
+        lot_size_sqft=as_float(r.get("total_area")),
+        year_built=as_int(r.get("year_built")),
         land_use=r.get("category_code_description"),
         # Field names "lat"/"lng" are an educated guess for this dataset,
         # not live-verified -- see the ParcelResult docstring in state.py.
-        latitude=_parse_coordinate(r.get("lat")),
-        longitude=_parse_coordinate(r.get("lng")),
+        latitude=as_float(r.get("lat")),
+        longitude=as_float(r.get("lng")),
         source="Philadelphia OPA",
     )
 
@@ -75,11 +70,20 @@ async def fetch_tax_status_opa(
     if not data:
         return None
     r = data[0]
-    balance = float(r["total_due"]) if r.get("total_due") else 0.0
+    raw_due = r.get("total_due")
+    balance = as_float(raw_due)
+    if balance is None and raw_due not in (None, ""):
+        # A balance that is present but unreadable is not a balance of zero.
+        # is_delinquent is a bool with no third state, so reporting False here
+        # would tell a title search the taxes are clear on the strength of a
+        # value nobody could parse. None makes it a data gap instead.
+        logger.warning("opa_tax_status_unreadable_balance parcel=%s value=%r", parcel_id, raw_due)
+        return None
+    balance = balance or 0.0
     return TaxStatus(
         is_delinquent=balance > 0,
         balance_due=balance if balance > 0 else None,
-        last_paid_year=int(r["last_year_paid"]) if r.get("last_year_paid") else None,
+        last_paid_year=as_int(r.get("last_year_paid")),
         source="Philadelphia OPA Real Estate Tax",
     )
 
@@ -101,7 +105,7 @@ async def fetch_ownership_history_opa(
             OwnerRecord(
                 owner_name=r.get("grantee_name", "Unknown"),
                 sale_date=r.get("display_date"),
-                sale_price=float(r["total_consideration"]) if r.get("total_consideration") else None,
+                sale_price=as_float(r.get("total_consideration")),
                 document_type=r.get("document_type"),
                 source="OpenDataPhilly Transfers",
             )

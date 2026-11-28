@@ -20,6 +20,31 @@ _MAX_RETRIES = 3
 _TIMEOUT = httpx.Timeout(30.0)
 
 
+def as_float(value: object) -> float | None:
+    """Parse a vendor-supplied number, returning None when it is absent or unreadable.
+
+    Vendors send numbers as strings and occasionally send something else: "N/A",
+    a blank, a dash. A bare float() on those raises ValueError, which is not an
+    httpx error, so it sails straight through the per-node handlers that exist to
+    turn a vendor problem into a data gap and takes the whole trace with it.
+    None is the honest answer for a field nobody could read. Callers that cannot
+    represent "unknown" must not substitute zero: see fetch_tax_status_opa.
+    """
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        logger.warning("unparseable_vendor_number value=%r", value)
+        return None
+
+
+def as_int(value: object) -> int | None:
+    """as_float's integer twin. Truncates, so "1997.0" reads as 1997."""
+    parsed = as_float(value)
+    return None if parsed is None else int(parsed)
+
+
 async def get_json(
     client: httpx.AsyncClient,
     url: str,

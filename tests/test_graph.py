@@ -121,6 +121,31 @@ async def test_determine_tax_status_no_parcel_is_none():
 
 
 @pytest.mark.asyncio
+async def test_determine_tax_status_survives_an_unreadable_vendor_number():
+    """The node catches httpx errors. A ValueError from float("N/A") is not one,
+    so before as_float it escaped this handler and ended the whole trace instead
+    of leaving a gap. The Philadelphia branch has to be the one under test: with
+    city unset the predicate routes to ATTOM and OPA is never called, which is
+    how a first pass at this test reported a clean pass against the wrong path.
+    """
+    opa_payload = [{"total_due": "N/A", "last_year_paid": "2022"}]
+    state = {
+        "city": "Philadelphia", "state": "PA",
+        "parcel": ParcelResult(
+            parcel_id="884000100", address="1234 Market St", city="Philadelphia",
+            state="PA", zip_code="19107", source="Philadelphia OPA",
+        ),
+        "liens": [],
+    }
+    with respx.mock:
+        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=opa_payload))
+        async with httpx.AsyncClient() as client:
+            result = await _determine_tax_status(state, client)
+
+    assert result["tax_status"] is None
+
+
+@pytest.mark.asyncio
 async def test_determine_tax_status_philadelphia_uses_opa():
     from titletrace.clients.opa import _TAX_ENDPOINT
 

@@ -153,3 +153,67 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     assert routes._live_traces_used() == 12, (
         f"12 live traces counted as {routes._live_traces_used()}; updates were lost"
     )
+
+
+def test_the_real_trace_route_consumes_the_same_ledger(client, monkeypatch):
+    """/api/trace was spending ATTOM calls uncounted while /api/demo/trace
+    metered them, so the guard protected one door and the other stood open.
+    The quota belongs to the shared vendor key, not to a route."""
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
+    assert routes._live_traces_used() == 0
+
+    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+
+    assert routes._live_traces_used() == 1
+
+
+def test_the_two_routes_draw_from_one_allowance(client, monkeypatch):
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
+
+    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+    client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]})
+
+    assert routes._live_traces_used() == 2
+
+
+def test_the_real_trace_route_refuses_once_the_share_is_used(client, monkeypatch):
+    """This route has no recorded mode, so an exhausted allowance is a refusal
+    rather than a quietly degraded answer."""
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 0)
+
+    response = client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+
+    assert response.status_code == 503
+    detail = response.json()["detail"].lower()
+    assert "share" in detail or "quota" in detail
+
+
+def test_a_refused_trace_is_not_counted_against_the_share(client, monkeypatch):
+    """The ledger records calls that were made. A refusal makes none."""
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 1)
+    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+    assert routes._live_traces_used() == 1
+
+    assert client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]}).status_code == 503
+
+    assert routes._live_traces_used() == 1
+
+
+def test_an_empty_address_is_rejected_before_the_ledger_is_touched(client, monkeypatch):
+    """422 for a bad request must not cost a trace."""
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
+
+    assert client.post("/api/trace", json={"address": "   "}).status_code == 422
+
+    assert routes._live_traces_used() == 0
+

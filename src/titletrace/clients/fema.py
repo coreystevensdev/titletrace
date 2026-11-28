@@ -60,7 +60,7 @@ def _zone_description(zone: str) -> str:
 def _esri_date(value) -> str | None:
     """ArcGIS returns date columns as epoch milliseconds, and the model wants a
     string. Passing the integer through raises a ValidationError that surfaces
-    as a dead trace, since only fetch_parcel catches node exceptions."""
+    as a dead trace: the nodes catch httpx errors, not a ValidationError."""
     if value is None:
         return None
     if isinstance(value, str):
