@@ -422,3 +422,51 @@ def test_a_refusal_at_any_tier_leaves_the_others_untouched(monkeypatch):
 
     assert len(rate_limit._hits[rate_limit._GLOBAL_KEY]) == before
 
+
+# --- defects a cold read of the merged PR found -----------------------------
+
+def test_an_ipv4_mapped_address_is_the_same_caller_as_its_ipv4_form():
+    """::ffff:1.2.3.4 is an IPv6Address whose top 64 bits are zero, so prefix
+    grouping filed every mapped address under ::/64 and threw unrelated callers
+    into one bucket. Caddy sends plain IPv4, so it never fired, but it was a
+    proxy change away."""
+    assert rate_limit.bucket_for("::ffff:1.2.3.4") == "1.2.3.4"
+    assert rate_limit.bucket_for("::ffff:203.0.113.9") == "203.0.113.9"
+    assert rate_limit.network_for("::ffff:1.2.3.4") == "net:1.2.3.0/24"
+
+
+def test_mapped_addresses_do_not_share_a_bucket(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("::ffff:1.2.3.4")[0] is True
+    assert rate_limit.check("::ffff:203.0.113.9")[0] is True
+    # and the mapped form is the same caller as the plain one
+    assert rate_limit.check("1.2.3.4")[0] is False
+
+
+def test_real_ipv6_is_still_grouped_by_64():
+    """The normalisation must not reach addresses that are genuinely IPv6."""
+    assert rate_limit.bucket_for("2001:db8:1:1::5") == "2001:db8:1:1::/64"
+    assert rate_limit.network_for("2001:db8:1:1::5") == "net:2001:db8:1::/48"
+
+
+def test_a_request_the_ledger_refuses_costs_no_throttle_slot(client, monkeypatch):
+    """The 503 used to sit behind the throttle, so a caller spent slots on
+    requests that reached no vendor and then got 429 "too many requests from
+    you" for a condition that was true for everybody."""
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 0)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 2)
+    rate_limit.reset_for_tests()
+    head = {"X-Forwarded-For": "5.6.7.8"}
+    body = {"address": RECORDED_ADDRESSES[0]}
+
+    codes = [client.post("/api/trace", json=body, headers=head).status_code for _ in range(3)]
+
+    assert codes == [503, 503, 503], codes
+    assert len(rate_limit._hits[rate_limit.bucket_for("5.6.7.8")]) == 0
+
