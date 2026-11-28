@@ -20,10 +20,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from titletrace.api.http_client import get_http_client
+from titletrace.api import rate_limit
 from titletrace.demo import RECORDED_ADDRESSES, demo_client
 from titletrace.graph import build_graph
 from titletrace.nodes.synthesize_report import _CAP, _build_prompt, synthesize_report
@@ -51,9 +52,22 @@ async def health():
 
 
 @router.post("/api/trace", response_model=TraceResponse)
-async def trace(req: TraceRequest):
+async def trace(req: TraceRequest, request: Request):
     if not req.address or not req.address.strip():
         raise HTTPException(status_code=422, detail="address is required")
+
+    # After the 422 on purpose: a malformed body reaches no vendor, so it should
+    # not cost anyone a slot.
+    allowed, retry_after = rate_limit.check(rate_limit.client_ip(request.headers))
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"At most {rate_limit.TRACES_PER_HOUR} traces an hour from one address. "
+                "The monthly allowance is shared with the public demo."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
 
     # Same ledger the demo route uses. The quota belongs to the shared ATTOM
     # key, not to a route, and this one was spending it uncounted: 34 anonymous
@@ -190,12 +204,24 @@ _CAP_BUDGET = float(os.environ.get("TITLETRACE_MONTHLY_BUDGET_USD", "5.00"))
 
 
 @router.post("/api/demo/trace")
-async def demo_trace(req: TraceRequest):
+async def demo_trace(req: TraceRequest, request: Request):
     address = (req.address or "").strip()
     if not address:
         raise HTTPException(status_code=422, detail="address is required")
 
     live, reason = _live_is_available()
+    # This route already knows how to serve a recorded trace and say why, so a
+    # throttled caller gets that rather than a 429. The page keeps working and
+    # the reason names the throttle. Only checked when the request would
+    # actually go live, because a recorded trace spends nothing worth rationing.
+    if live:
+        allowed, _ = rate_limit.check(rate_limit.client_ip(request.headers))
+        if not allowed:
+            live = False
+            reason = (
+                f"At most {rate_limit.TRACES_PER_HOUR} live traces an hour from one address, "
+                "so this one is served from recordings."
+            )
     t0 = time.monotonic()
 
     if live:
