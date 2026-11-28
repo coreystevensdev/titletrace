@@ -55,8 +55,25 @@ async def trace(req: TraceRequest):
     if not req.address or not req.address.strip():
         raise HTTPException(status_code=422, detail="address is required")
 
+    # Same ledger the demo route uses. The quota belongs to the shared ATTOM
+    # key, not to a route, and this one was spending it uncounted: 34 anonymous
+    # requests here would empty a 200-call month and leave the demo nothing to
+    # serve live. Unlike the demo route there is no recorded mode to fall back
+    # to, so an exhausted allowance is a refusal. One status for every blocker,
+    # because a missing key and a spent quota both mean the server cannot run a
+    # live trace right now and the reason sentence says which.
+    live, reason = _live_is_available()
+    if not live:
+        raise HTTPException(status_code=503, detail=reason)
+    # Counted before the lookups: a trace that dies partway has still spent the
+    # ATTOM calls it made.
+    _record_live_trace()
+
     client = get_http_client()
-    graph = build_graph(client)
+    # synthesize passed explicitly, as the demo route does. build_graph binds
+    # its default at import time, so the two routes were resolving the node
+    # differently for no reason and only one of them could be stubbed.
+    graph = build_graph(client, synthesize=synthesize_report)
 
     t0 = time.monotonic()
     result: TraceState = await graph.ainvoke(blank_state(req.address.strip()))

@@ -15,7 +15,7 @@ import os
 
 import httpx
 
-from titletrace.clients._base import get_json
+from titletrace.clients._base import as_float, as_int, get_json
 from titletrace.state import (
     EncumbranceResult,
     LienResult,
@@ -32,15 +32,6 @@ _ATTOM_BASE = "https://api.gateway.attomdata.com/propertyapi/v1.0.0"
 def _headers() -> dict[str, str]:
     key = os.environ.get("ATTOM_API_KEY", "")
     return {"apikey": key, "accept": "application/json"}
-
-
-def _parse_coordinate(value) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 async def fetch_parcel_attom(
@@ -71,11 +62,11 @@ async def fetch_parcel_attom(
         state=address.get("countrySubd", ""),
         zip_code=address.get("postal1", ""),
         owner_name=p.get("owner", {}).get("owner1", {}).get("fullName"),
-        lot_size_sqft=float(lot["lotSize1"]) if lot.get("lotSize1") else None,
-        year_built=int(summary["yearBuilt"]) if summary.get("yearBuilt") else None,
+        lot_size_sqft=as_float(lot.get("lotSize1")),
+        year_built=as_int(summary.get("yearBuilt")),
         land_use=summary.get("propSubType"),
-        latitude=_parse_coordinate(location.get("latitude")),
-        longitude=_parse_coordinate(location.get("longitude")),
+        latitude=as_float(location.get("latitude")),
+        longitude=as_float(location.get("longitude")),
         source="ATTOM",
     )
 
@@ -100,7 +91,7 @@ async def fetch_ownership_attom(
             OwnerRecord(
                 owner_name=sale.get("owner", {}).get("owner1", {}).get("fullName", "Unknown"),
                 sale_date=s.get("saleTransDate"),
-                sale_price=float(s["saleAmt"]) if s.get("saleAmt") else None,
+                sale_price=as_float(s.get("saleAmt")),
                 document_type=s.get("transType"),
                 source="ATTOM",
             )
@@ -152,7 +143,7 @@ async def search_liens_attom(
     return [
         LienResult(
             lien_type=lien.get("lienType", "unknown"),
-            amount=float(lien["lienAmt"]) if lien.get("lienAmt") else None,
+            amount=as_float(lien.get("lienAmt")),
             recorded_date=lien.get("recordingDate"),
             lienholder=lien.get("lienHolderName"),
             status=lien.get("lienStatus", "unknown"),
@@ -255,13 +246,10 @@ async def fetch_tax_claim_detail_attom(
             claim_year: int | None = None
             raw_year = lien.get("taxYear") or lien.get("recordingDate", "")
             if raw_year:
-                try:
-                    claim_year = int(str(raw_year)[:4])
-                except (ValueError, TypeError):
-                    pass
+                claim_year = as_int(str(raw_year)[:4])
             return TaxClaimDetail(
                 claim_year=claim_year,
-                amount=float(lien["lienAmt"]) if lien.get("lienAmt") else None,
+                amount=as_float(lien.get("lienAmt")),
                 lienholder=lien.get("lienHolderName"),
                 status=lien.get("lienStatus"),
                 source="ATTOM",

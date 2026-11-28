@@ -161,3 +161,51 @@ async def test_fetch_ownership_history_opa(client):
     assert records[0].sale_price == 350000.0
     assert records[0].source == "OpenDataPhilly Transfers"
     assert records[1].document_type == "DEED"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
+    """is_delinquent is a plain bool with no third state, so a balance nobody
+    could parse must not come back as False. Before this, float("N/A") raised
+    ValueError and ended the trace; reading it as 0.0 would be worse, telling a
+    title search the taxes are clear on the strength of an unreadable value."""
+    respx.get(_TAX_ENDPOINT).mock(
+        return_value=httpx.Response(200, json=[{"total_due": "N/A", "last_year_paid": "2022"}])
+    )
+
+    result = await fetch_tax_status_opa(client, "883309300")
+
+    assert result is None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_missing_balance_still_reads_as_nothing_owed(client):
+    """An absent total_due on a row that exists is a real zero, not a gap."""
+    respx.get(_TAX_ENDPOINT).mock(
+        return_value=httpx.Response(200, json=[{"last_year_paid": "2025"}])
+    )
+
+    result = await fetch_tax_status_opa(client, "883309300")
+
+    assert result is not None
+    assert result.is_delinquent is False
+    assert result.balance_due is None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_an_unreadable_year_does_not_discard_the_balance(client):
+    """One bad field should cost that field, not the record around it."""
+    respx.get(_TAX_ENDPOINT).mock(
+        return_value=httpx.Response(200, json=[{"total_due": "4500.75", "last_year_paid": "n/a"}])
+    )
+
+    result = await fetch_tax_status_opa(client, "883309300")
+
+    assert result is not None
+    assert result.is_delinquent is True
+    assert result.balance_due == 4500.75
+    assert result.last_paid_year is None
+
