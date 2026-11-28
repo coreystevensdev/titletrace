@@ -1,9 +1,9 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![164 tests](https://img.shields.io/badge/tests-164-brightgreen)
+![171 tests](https://img.shields.io/badge/tests-171-brightgreen)
 
-Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 164 tests (pytest + respx).
+Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 171 tests (pytest + respx).
 
 A title search is what you run before buying property, and the reason it matters is that an unpaid lien the search misses becomes the new owner's debt.
 
@@ -114,7 +114,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-All 164 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data -- none are written yet:
+All 171 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data -- none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -211,7 +211,7 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, and leaves its slice of the state empty, which then shows up in the report's `data_gaps`. The cost is that a partial report and a complete one look alike until you read that list, so `confidence` is the field worth checking first.
 - Three call sites hit ATTOM's `/alllien/detail` per trace: the shared lien fetch, `fetch_lienholder_details_attom`, and `fetch_tax_claim_detail_attom`. It was four until `_inflight_lien_fetches` keyed an `asyncio.Task` by `(apn, state)`, so `search_liens_attom` and `search_encumbrances_attom` now await one in-flight request instead of two. Collapsing the remaining three would need the drill-downs to read from the first fetch's result rather than re-querying for richer fields.
 - The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. FEMA needs no key and sets no quota, but a panel-layer failure drops the provenance while keeping the zone.
-- Neither trace route requires a credential. A per-IP throttle caps each address at `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5), and both routes draw on one monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), so one address needs six deliberate hours to empty the month rather than one burst of 34 requests. The throttle is in-process and per-worker: a second Uvicorn worker would double the effective rate, which is the trade for not putting Redis on a one-box demo. The monthly ledger is on disk and is what actually caps vendor spend. The throttle keys on the last `X-Forwarded-For` entry, the one Caddy appends, because the earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.
+- Neither trace route requires a credential. Rate limiting is two ceilings, because one is not enough: `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5) per caller, and `TITLETRACE_TRACES_PER_HOUR` (default 10) across all of them. The per-caller limit alone cannot bound someone with more than one address, and over IPv6 a single customer is routinely handed a /64, which is 2**64 of them, so IPv6 callers are bucketed by /64 and the global ceiling is what actually makes rotation pointless. Both feed one monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), so draining the month takes hours rather than one burst of 34 requests, whatever addresses the caller has. Both throttles are in-process and per-worker: a second Uvicorn worker would double the effective rate, which is the trade for not putting Redis on a one-box demo. The monthly ledger is on disk and is what caps vendor spend. The bucket set is capped at 4096 and shares an overflow bucket past that, since a sweep only reclaims buckets that have gone stale. The throttle keys on the last `X-Forwarded-For` entry, the one Caddy appends, because earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.
 - ATTOM free tier allows 200 calls/month. A worst-case non-Philadelphia trace makes 6 ATTOM calls (parcel, ownership, one coalesced lien fetch, zoning, lienholder detail, tax-claim detail), because `_route_after_fanin` queues both drill-downs when liens exist and the parcel is delinquent. That is about 33 traces/month before billing, not the ~40 this line claimed off a count of 5.
 - LangGraph state merging in the parallel fan-out uses last-write-wins for scalar fields. If two nodes set the same key, the later-resolving node wins. List fields (liens, encumbrances, ownership_history) are each owned by exactly one node, so no collision occurs in practice.
 - LangSmith tracing requires `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2=true`. Without it, traces are not persisted.

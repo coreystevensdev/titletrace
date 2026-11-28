@@ -137,6 +137,7 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     # concurrent requests from one address would otherwise be refused after the
     # fifth and this would stop measuring what the docstring says.
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1000)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 1000)
     monkeypatch.setattr(routes, "get_http_client",
                         lambda: httpx.AsyncClient(transport=recorded_transport()))
 

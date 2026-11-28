@@ -217,3 +217,94 @@ def test_a_throttled_demo_request_spends_no_live_trace(client, monkeypatch):
     client.post("/api/demo/trace", json=body, headers=head)
 
     assert routes._live_traces_used() == used
+
+
+# --- address rotation -------------------------------------------------------
+
+def test_one_ipv6_customer_cannot_rotate_through_fresh_buckets(monkeypatch):
+    """A single customer is routinely handed a whole /64, which is 2**64
+    addresses. Keying on the address would make the throttle free to bypass."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 2)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 1000)
+    rate_limit.reset_for_tests()
+
+    verdicts = [rate_limit.check(f"2001:db8:1:1::{n}")[0] for n in range(1, 5)]
+
+    assert verdicts == [True, True, False, False], verdicts
+
+
+def test_different_ipv6_prefixes_are_different_customers(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 1000)
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("2001:db8:1:1::5")[0] is True
+    assert rate_limit.check("2001:db8:1:1::6")[0] is False
+    assert rate_limit.check("2001:db8:1:2::5")[0] is True
+
+
+def test_ipv4_stays_per_address(monkeypatch):
+    """Grouping v4 into a prefix would throttle unrelated people together, and
+    v4 addresses are scarce enough to be a real constraint on a caller."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 1000)
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("5.6.7.8")[0] is True
+    assert rate_limit.check("5.6.7.9")[0] is True
+
+
+def test_bucket_for_groups_ipv6_and_leaves_ipv4_alone():
+    assert rate_limit.bucket_for("2001:db8:1:1::5") == "2001:db8:1:1::/64"
+    assert rate_limit.bucket_for("2001:db8:1:1::6") == "2001:db8:1:1::/64"
+    assert rate_limit.bucket_for("5.6.7.8") == "5.6.7.8"
+    assert rate_limit.bucket_for("unknown") == "unknown"
+
+
+def test_the_global_ceiling_bounds_rotation_whatever_the_addresses(monkeypatch):
+    """The per-address limit cannot bound a caller with many addresses, from any
+    family. This is the limit that can, and it is why the monthly allowance
+    cannot be drained in a burst."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 3)
+    rate_limit.reset_for_tests()
+
+    verdicts = [rate_limit.check(f"5.6.7.{n}")[0] for n in range(1, 7)]
+
+    assert verdicts == [True, True, True, False, False, False], verdicts
+
+
+def test_the_global_ceiling_does_not_count_refusals(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1000)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 2)
+    monkeypatch.setattr(rate_limit, "_WINDOW_SECONDS", 10.0)
+    clock = {"t": 500.0}
+    monkeypatch.setattr(rate_limit.time, "monotonic", lambda: clock["t"])
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("5.6.7.8")[0] is True
+    assert rate_limit.check("5.6.7.9")[0] is True
+    clock["t"] += 1
+    for _ in range(20):
+        assert rate_limit.check("5.6.7.10")[0] is False
+
+    # Between the allowed calls at 500 and the refusals at 501, so a counted
+    # refusal would still be inside the window and keep this refused.
+    clock["t"] = 510.5
+    assert rate_limit.check("5.6.7.11")[0] is True
+
+
+def test_the_bucket_set_is_bounded(monkeypatch):
+    """Rotation grows the dict as well as bypassing the limit, and a sweep only
+    reclaims buckets that have gone stale, so fresh ones all survive it."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1000)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 10_000)
+    monkeypatch.setattr(rate_limit, "_MAX_BUCKETS", 16)
+    rate_limit.reset_for_tests()
+
+    for n in range(200):
+        rate_limit.check(f"10.0.{n // 256}.{n % 256}")
+
+    assert len(rate_limit._hits) <= 17, len(rate_limit._hits)
+    assert "overflow" in rate_limit._hits
+

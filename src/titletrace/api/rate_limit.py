@@ -22,14 +22,24 @@ from collections import defaultdict, deque
 logger = logging.getLogger(__name__)
 
 TRACES_PER_HOUR = int(os.environ.get("TITLETRACE_TRACES_PER_IP_PER_HOUR", "5"))
+
+# A per-address limit cannot bound a caller who has more than one address, and
+# over IPv6 one customer is routinely handed 2**64 of them. Bucketing by /64
+# raises the price of rotation; this ceiling is what actually bounds it, for v6
+# and for a pool of v4 addresses alike. Set above anything the demo sees and
+# below the monthly allowance, so draining the month takes hours rather than
+# seconds no matter how many addresses the caller has.
+TRACES_PER_HOUR_GLOBAL = int(os.environ.get("TITLETRACE_TRACES_PER_HOUR", "10"))
+
 _WINDOW_SECONDS = 3600.0
 
-# Sweeping every call would be O(addresses seen) on a path that should be cheap,
-# so stale buckets are collected only once the dict has grown enough to be worth
-# walking.
-_SWEEP_ABOVE = 2048
+# Rotation also grows the bucket dict, and a sweep only reclaims buckets that
+# have gone stale, so fresh ones all survive it. Past this many the overflow
+# bucket is shared, which keeps the memory bounded whatever arrives.
+_MAX_BUCKETS = 4096
 
 _hits: dict[str, deque[float]] = defaultdict(deque)
+_global: deque[float] = deque()
 
 
 def _is_ip(value: str) -> bool:
@@ -38,6 +48,23 @@ def _is_ip(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def bucket_for(ip: str) -> str:
+    """The key an address is throttled under.
+
+    IPv6 callers are grouped by /64 because that is the allocation a single
+    customer gets, so keying on the address would hand one attacker an
+    effectively unlimited supply of fresh buckets. IPv4 stays per-address: there
+    the addresses are scarce enough to be a real constraint on the caller.
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        return f"{ipaddress.ip_network(f'{ip}/64', strict=False).network_address}/64"
+    return ip
 
 
 def client_ip(headers) -> str:
@@ -74,19 +101,30 @@ def check(ip: str) -> tuple[bool, int]:
     now = time.monotonic()
     cutoff = now - _WINDOW_SECONDS
 
-    if len(_hits) > _SWEEP_ABOVE:
-        _sweep(cutoff)
+    while _global and _global[0] <= cutoff:
+        _global.popleft()
+    if len(_global) >= TRACES_PER_HOUR_GLOBAL:
+        retry_after = max(1, int(_global[0] - cutoff) + 1)
+        logger.info("throttled globally window=%d retry_after=%ds", len(_global), retry_after)
+        return False, retry_after
 
-    window = _hits[ip]
+    key = bucket_for(ip)
+    if key not in _hits and len(_hits) >= _MAX_BUCKETS:
+        _sweep(cutoff)
+        if len(_hits) >= _MAX_BUCKETS:
+            key = "overflow"
+
+    window = _hits[key]
     while window and window[0] <= cutoff:
         window.popleft()
 
     if len(window) >= TRACES_PER_HOUR:
         retry_after = max(1, int(window[0] - cutoff) + 1)
-        logger.info("throttled ip=%s window=%d retry_after=%ds", ip, len(window), retry_after)
+        logger.info("throttled bucket=%s window=%d retry_after=%ds", key, len(window), retry_after)
         return False, retry_after
 
     window.append(now)
+    _global.append(now)
     return True, 0
 
 
@@ -97,3 +135,4 @@ def _sweep(cutoff: float) -> None:
 
 def reset_for_tests() -> None:
     _hits.clear()
+    _global.clear()
