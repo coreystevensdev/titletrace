@@ -297,14 +297,128 @@ def test_the_global_ceiling_does_not_count_refusals(monkeypatch):
 def test_the_bucket_set_is_bounded(monkeypatch):
     """Rotation grows the dict as well as bypassing the limit, and a sweep only
     reclaims buckets that have gone stale, so fresh ones all survive it."""
-    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1000)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 10_000)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 10_000)
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 10_000)
     monkeypatch.setattr(rate_limit, "_MAX_BUCKETS", 16)
     rate_limit.reset_for_tests()
 
-    for n in range(200):
-        rate_limit.check(f"10.0.{n // 256}.{n % 256}")
+    # Spread across many /24s, so the network tier mints keys too. Capping only
+    # the address tier left this growing one network at a time.
+    for n in range(600):
+        rate_limit.check(f"10.{n // 256}.{n % 256}.7")
 
-    assert len(rate_limit._hits) <= 17, len(rate_limit._hits)
+    # _MAX_BUCKETS, plus the two shared overflow keys and the global window.
+    assert len(rate_limit._hits) <= rate_limit._MAX_BUCKETS + 3, len(rate_limit._hits)
     assert "overflow" in rate_limit._hits
+    assert "net:overflow" in rate_limit._hits
+
+
+# --- the network tier, and reserved global capacity -------------------------
+
+def test_one_network_cannot_starve_everyone_else_of_live_mode(monkeypatch):
+    """The point of the network tier being tighter than the global one. A single
+    shared counter would let one flooding network hold all of it; here it holds
+    at most its own share and the rest stays available."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 2)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 4)
+    rate_limit.reset_for_tests()
+
+    # One network floods as hard as it can.
+    flood = [rate_limit.check(f"10.0.0.{n}")[0] for n in range(1, 6)]
+    assert flood == [True, True, False, False, False], flood
+
+    # Someone on a different network is still served.
+    assert rate_limit.check("203.0.113.9")[0] is True
+
+
+def test_the_network_tier_groups_a_24(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("10.0.0.1")[0] is True
+    assert rate_limit.check("10.0.0.250")[0] is False
+    assert rate_limit.check("10.0.1.1")[0] is True
+
+
+def test_the_network_tier_groups_a_48_for_ipv6(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    rate_limit.reset_for_tests()
+
+    # Different /64s, same /48: rotating prefixes does not buy a fresh network.
+    assert rate_limit.check("2001:db8:1:1::5")[0] is True
+    assert rate_limit.check("2001:db8:1:9999::5")[0] is False
+    assert rate_limit.check("2001:db8:2:1::5")[0] is True
+
+
+def test_network_for_prefixes():
+    assert rate_limit.network_for("10.0.0.7") == "net:10.0.0.0/24"
+    assert rate_limit.network_for("10.0.1.7") == "net:10.0.1.0/24"
+    assert rate_limit.network_for("2001:db8:1:1::5") == "net:2001:db8:1::/48"
+    assert rate_limit.network_for("unknown") == "net:unknown"
+
+
+def test_the_narrowest_limit_is_the_one_reported(monkeypatch):
+    """A caller over their own limit should not be told the service is busy."""
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    rate_limit.reset_for_tests()
+
+    rate_limit.check("10.0.0.1")
+    allowed, retry_after = rate_limit.check("10.0.0.1")
+
+    assert allowed is False
+    assert retry_after >= 1
+    # The per-address window held it, so the wider tiers recorded nothing.
+    assert len(rate_limit._hits[rate_limit._GLOBAL_KEY]) == 1
+
+
+def test_the_reported_wait_comes_from_the_narrowest_breached_tier(monkeypatch):
+    """Pins the tier order, which the simpler version of this test did not: the
+    decision is order-independent because every tier is consulted and one
+    refusal is enough, so only the reported Retry-After can tell them apart.
+    Reversing the order left 177 tests green until this existed.
+
+    Built so the two breached tiers have different oldest entries: a neighbour
+    on the same /24 seeds the network window 100 seconds before this caller's
+    own.
+    """
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 2)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    monkeypatch.setattr(rate_limit, "_WINDOW_SECONDS", 1000.0)
+    clock = {"t": 0.0}
+    monkeypatch.setattr(rate_limit.time, "monotonic", lambda: clock["t"])
+    rate_limit.reset_for_tests()
+
+    assert rate_limit.check("10.0.0.9")[0] is True    # network window gets t=0
+    clock["t"] = 100.0
+    assert rate_limit.check("10.0.0.1")[0] is True    # this caller's own gets t=100
+
+    clock["t"] = 500.0
+    allowed, retry_after = rate_limit.check("10.0.0.1")
+
+    assert allowed is False
+    # cutoff is -500, so the address window's oldest (100) gives 601 and the
+    # network window's oldest (0) gives 501. 601 means the address tier spoke.
+    assert retry_after == 601, retry_after
+
+
+def test_a_refusal_at_any_tier_leaves_the_others_untouched(monkeypatch):
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 100)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 1)
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 100)
+    rate_limit.reset_for_tests()
+
+    rate_limit.check("10.0.0.1")
+    before = len(rate_limit._hits[rate_limit._GLOBAL_KEY])
+    assert rate_limit.check("10.0.0.2")[0] is False
+
+    assert len(rate_limit._hits[rate_limit._GLOBAL_KEY]) == before
 

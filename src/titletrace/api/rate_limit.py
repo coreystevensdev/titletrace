@@ -23,13 +23,19 @@ logger = logging.getLogger(__name__)
 
 TRACES_PER_HOUR = int(os.environ.get("TITLETRACE_TRACES_PER_IP_PER_HOUR", "5"))
 
-# A per-address limit cannot bound a caller who has more than one address, and
-# over IPv6 one customer is routinely handed 2**64 of them. Bucketing by /64
-# raises the price of rotation; this ceiling is what actually bounds it, for v6
-# and for a pool of v4 addresses alike. Set above anything the demo sees and
-# below the monthly allowance, so draining the month takes hours rather than
-# seconds no matter how many addresses the caller has.
-TRACES_PER_HOUR_GLOBAL = int(os.environ.get("TITLETRACE_TRACES_PER_HOUR", "10"))
+# Three widening tiers, checked narrowest first. A per-address limit cannot
+# bound a caller who has more than one address, and over IPv6 one customer is
+# routinely handed 2**64 of them, so each tier raises the price of the rotation
+# the one below it allows.
+#
+# The network tier is deliberately tighter than the global one. That difference
+# is the reservation: one network can hold at most TRACES_PER_HOUR_NETWORK of
+# the global window, so a caller flooding from a single /24 or /48 cannot starve
+# everyone else of live mode, which a single shared counter would let them do.
+TRACES_PER_HOUR_NETWORK = int(os.environ.get("TITLETRACE_TRACES_PER_NETWORK_PER_HOUR", "10"))
+TRACES_PER_HOUR_GLOBAL = int(os.environ.get("TITLETRACE_TRACES_PER_HOUR", "20"))
+
+_GLOBAL_KEY = "*"
 
 _WINDOW_SECONDS = 3600.0
 
@@ -39,7 +45,6 @@ _WINDOW_SECONDS = 3600.0
 _MAX_BUCKETS = 4096
 
 _hits: dict[str, deque[float]] = defaultdict(deque)
-_global: deque[float] = deque()
 
 
 def _is_ip(value: str) -> bool:
@@ -65,6 +70,22 @@ def bucket_for(ip: str) -> str:
     if addr.version == 6:
         return f"{ipaddress.ip_network(f'{ip}/64', strict=False).network_address}/64"
     return ip
+
+
+def network_for(ip: str) -> str:
+    """The coarser tier: /24 for IPv4, /48 for IPv6.
+
+    One /64 is cheap to rotate through and one /48 is not, so this is where a
+    flood from a single network stops being free. It also stops the global
+    window being the first thing an anonymous caller can fill.
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return f"net:{ip}"
+    prefix = 48 if addr.version == 6 else 24
+    net = ipaddress.ip_network(f"{ip}/{prefix}", strict=False)
+    return f"net:{net.network_address}/{prefix}"
 
 
 def client_ip(headers) -> str:
@@ -101,38 +122,59 @@ def check(ip: str) -> tuple[bool, int]:
     now = time.monotonic()
     cutoff = now - _WINDOW_SECONDS
 
-    while _global and _global[0] <= cutoff:
-        _global.popleft()
-    if len(_global) >= TRACES_PER_HOUR_GLOBAL:
-        retry_after = max(1, int(_global[0] - cutoff) + 1)
-        logger.info("throttled globally window=%d retry_after=%ds", len(_global), retry_after)
-        return False, retry_after
+    # Every tier is capped, not just the narrowest. Networks rotate too, and
+    # capping only the address tier left the dict free to grow one network key
+    # at a time, which is the same unbounded growth one level up.
+    bucket = _key_or_overflow(bucket_for(ip), cutoff, "overflow")
+    network = _key_or_overflow(network_for(ip), cutoff, "net:overflow")
 
-    key = bucket_for(ip)
-    if key not in _hits and len(_hits) >= _MAX_BUCKETS:
-        _sweep(cutoff)
-        if len(_hits) >= _MAX_BUCKETS:
-            key = "overflow"
+    # Narrowest first so the refusal names the limit that is actually theirs: a
+    # caller over their own allowance should not be told the service is busy.
+    # It is only the reported reason that depends on this order, not the
+    # decision, since every tier is consulted and one refusal is enough. What
+    # reserves capacity for other callers is the network limit being lower than
+    # the global one, not the order they are read in.
+    tiers = (
+        (bucket, TRACES_PER_HOUR),
+        (network, TRACES_PER_HOUR_NETWORK),
+        (_GLOBAL_KEY, TRACES_PER_HOUR_GLOBAL),
+    )
 
-    window = _hits[key]
-    while window and window[0] <= cutoff:
-        window.popleft()
+    for key, limit in tiers:
+        window = _hits[key]
+        while window and window[0] <= cutoff:
+            window.popleft()
+        if len(window) >= limit:
+            retry_after = max(1, int(window[0] - cutoff) + 1)
+            logger.info("throttled tier=%s window=%d limit=%d retry_after=%ds",
+                        key, len(window), limit, retry_after)
+            return False, retry_after
 
-    if len(window) >= TRACES_PER_HOUR:
-        retry_after = max(1, int(window[0] - cutoff) + 1)
-        logger.info("throttled bucket=%s window=%d retry_after=%ds", key, len(window), retry_after)
-        return False, retry_after
-
-    window.append(now)
-    _global.append(now)
+    # Appended only once every tier has agreed, so a refusal at any tier leaves
+    # no trace in the others.
+    for key, _ in tiers:
+        _hits[key].append(now)
     return True, 0
 
 
+def _key_or_overflow(key: str, cutoff: float, shared: str) -> str:
+    """The key itself while there is room, a shared one once there is not.
+
+    Bounds memory against a caller who mints keys. Sharing a bucket makes
+    unrelated callers throttle together, which is the right way to be wrong when
+    the alternative is unbounded growth.
+    """
+    if key in _hits or len(_hits) < _MAX_BUCKETS:
+        return key
+    _sweep(cutoff)
+    return key if len(_hits) < _MAX_BUCKETS else shared
+
+
 def _sweep(cutoff: float) -> None:
-    for ip in [ip for ip, w in _hits.items() if not w or w[-1] <= cutoff]:
-        del _hits[ip]
+    stale = [k for k, w in _hits.items() if k != _GLOBAL_KEY and (not w or w[-1] <= cutoff)]
+    for key in stale:
+        del _hits[key]
 
 
 def reset_for_tests() -> None:
     _hits.clear()
-    _global.clear()
