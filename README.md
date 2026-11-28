@@ -1,9 +1,9 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![147 tests](https://img.shields.io/badge/tests-147-brightgreen)
+![164 tests](https://img.shields.io/badge/tests-164-brightgreen)
 
-Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 147 tests (pytest + respx).
+Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 164 tests (pytest + respx).
 
 A title search is what you run before buying property, and the reason it matters is that an unpaid lien the search misses becomes the new owner's debt.
 
@@ -36,8 +36,8 @@ The last panel is the prompt, assembled from the state above it by the same func
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/api/trace` | The real trace, against the live vendors. Needs the vendor and model keys configured, and draws on the same monthly live-trace allowance as the demo route. Returns 503 with the reason when that allowance is spent, since it has no recorded mode to fall back to. |
-| `POST` | `/api/demo/trace` | The same trace behind the public page. Live when the keys are set and the model budget holds, recorded otherwise, and the response names which mode produced it. |
+| `POST` | `/api/trace` | The real trace, against the live vendors. Needs the vendor and model keys configured, and draws on the same monthly live-trace allowance as the demo route. Returns 429 with `Retry-After` past the per-IP hourly rate, and 503 with the reason when the monthly allowance is spent, since it has no recorded mode to fall back to. |
+| `POST` | `/api/demo/trace` | The same trace behind the public page. Live when the keys are set, the model budget holds and the caller is under the hourly rate, recorded otherwise, and the response names which mode produced it. Being throttled degrades it to recorded rather than refusing, so the page keeps working. |
 | `GET` | `/health` | Liveness only. Touches no vendor, no database and no model. |
 | `GET` | `/` | The page above, served by the app rather than a CDN so it cannot drift from the route it calls. Kept out of the OpenAPI schema, so `/docs` lists the three JSON routes and not the HTML one. |
 
@@ -114,7 +114,7 @@ pip install -e ".[dev]"
 pytest -v
 ```
 
-All 147 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data -- none are written yet:
+All 164 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data -- none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -211,7 +211,7 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, and leaves its slice of the state empty, which then shows up in the report's `data_gaps`. The cost is that a partial report and a complete one look alike until you read that list, so `confidence` is the field worth checking first.
 - Three call sites hit ATTOM's `/alllien/detail` per trace: the shared lien fetch, `fetch_lienholder_details_attom`, and `fetch_tax_claim_detail_attom`. It was four until `_inflight_lien_fetches` keyed an `asyncio.Task` by `(apn, state)`, so `search_liens_attom` and `search_encumbrances_attom` now await one in-flight request instead of two. Collapsing the remaining three would need the drill-downs to read from the first fetch's result rather than re-querying for richer fields.
 - The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. FEMA needs no key and sets no quota, but a panel-layer failure drops the provenance while keeping the zone.
-- Neither trace route requires a credential, and there is no per-IP throttle. Both draw on one monthly live-trace allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), so the worst a stranger can do is spend that allowance rather than ATTOM's whole 200-call month: the demo route then serves recordings and `/api/trace` returns 503. `/api/trace` used to bypass the ledger entirely, which is what made 34 anonymous requests enough to empty the month.
+- Neither trace route requires a credential. A per-IP throttle caps each address at `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5), and both routes draw on one monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), so one address needs six deliberate hours to empty the month rather than one burst of 34 requests. The throttle is in-process and per-worker: a second Uvicorn worker would double the effective rate, which is the trade for not putting Redis on a one-box demo. The monthly ledger is on disk and is what actually caps vendor spend. The throttle keys on the last `X-Forwarded-For` entry, the one Caddy appends, because the earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.
 - ATTOM free tier allows 200 calls/month. A worst-case non-Philadelphia trace makes 6 ATTOM calls (parcel, ownership, one coalesced lien fetch, zoning, lienholder detail, tax-claim detail), because `_route_after_fanin` queues both drill-downs when liens exist and the parcel is delinquent. That is about 33 traces/month before billing, not the ~40 this line claimed off a count of 5.
 - LangGraph state merging in the parallel fan-out uses last-write-wins for scalar fields. If two nodes set the same key, the later-resolving node wins. List fields (liens, encumbrances, ownership_history) are each owned by exactly one node, so no collision occurs in practice.
 - LangSmith tracing requires `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2=true`. Without it, traces are not persisted.

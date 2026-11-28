@@ -123,7 +123,7 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     this is the test that notices if an await ever appears inside it."""
     import httpx
 
-    from titletrace.api import routes
+    from titletrace.api import rate_limit, routes
     from titletrace.demo import recorded_transport
 
     monkeypatch.setenv("ATTOM_API_KEY", "test-key")
@@ -133,6 +133,10 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     monkeypatch.setattr(routes, "_counted_month", "")
     monkeypatch.setattr(routes, "_quota_unwritable", False)
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 100)
+    # The subject here is the ledger's increment, not the throttle. Twelve
+    # concurrent requests from one address would otherwise be refused after the
+    # fifth and this would stop measuring what the docstring says.
+    monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1000)
     monkeypatch.setattr(routes, "get_http_client",
                         lambda: httpx.AsyncClient(transport=recorded_transport()))
 
