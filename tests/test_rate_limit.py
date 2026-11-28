@@ -447,6 +447,12 @@ def test_mapped_addresses_do_not_share_a_bucket(monkeypatch):
     assert rate_limit.check("1.2.3.4")[0] is False
 
 
+def test_6to4_is_already_distinguished_without_special_handling():
+    """Pins the reason only ::ffff: needed a fix: 6to4 carries the IPv4 in the
+    bits the prefix splits on, so two different v4s already get two buckets."""
+    assert rate_limit.bucket_for("2002:0102:0304::1") != rate_limit.bucket_for("2002:cb00:7109::1")
+
+
 def test_real_ipv6_is_still_grouped_by_64():
     """The normalisation must not reach addresses that are genuinely IPv6."""
     assert rate_limit.bucket_for("2001:db8:1:1::5") == "2001:db8:1:1::/64"

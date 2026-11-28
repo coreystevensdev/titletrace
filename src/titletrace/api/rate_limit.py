@@ -62,7 +62,14 @@ def _parsed(ip: str):
     grouping would file every mapped address under ::/64 and throttle unrelated
     callers as one. Caddy sends plain IPv4 today, so this never fired, but the
     bug is a proxy change away and over-throttling everyone is a bad way to
-    find out.
+    find out. ::ffff: is the form that matters, because a dual-stack system
+    reports an IPv4 connection on an IPv6 socket exactly like that.
+
+    The deprecated IPv4-compatible form, ::a.b.c.d with no ffff, still lands in
+    ::/64 and is left that way deliberately: RFC 4291 deprecated it, nothing
+    emits it, and ipaddress offers no predicate for it, so the fix would be
+    hand-rolled bit tests for a case that cannot arrive. 6to4 needs nothing,
+    since it carries the address in the bits the prefix already splits on.
     """
     addr = ipaddress.ip_address(ip)
     if addr.version == 6 and addr.ipv4_mapped is not None:
