@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -369,7 +369,7 @@ wheels = [
 
 [[package]]
 name = "httpx"
-version = "0.28.1"
+version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -377,9 +377,9 @@ dependencies = [
     { name = "httpcore" },
     { name = "idna" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/df/48c586a5fe32a0f01324ee087459e112ebb7224f646c0b5023f5e79e9956/httpx-0.28.1.tar.gz", hash = "sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc", size = 141406, upload-time = "2024-12-06T15:37:23.222Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/d5/b4d2c4d397b7c0222635cd069098f232fb5cba31f6749e77b339e263b52c/httpx-0.29.0.tar.gz", hash = "sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593", size = 141642, upload-time = "2026-11-26T15:58:37.028Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517, upload-time = "2024-12-06T15:37:21.509Z" },
+    { url = "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl", hash = "sha256:6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1", size = 73532, upload-time = "2026-11-26T15:58:35.703Z" },
 ]
 
 [[package]]
@@ -640,7 +640,7 @@ wheels = [
 
 [[package]]
 name = "langsmith"
-version = "0.15.1"
+version = "0.16.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -658,9 +658,9 @@ dependencies = [
     { name = "xxhash" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2d/c0/65952c5d22c20653edf3dc6581241ec570797b506aef9afde767772f9bae/langsmith-0.15.1.tar.gz", hash = "sha256:8257beb14033ed94550a37e24b836d204b57b79f91bf6620491b66600d26b546", size = 5119400, upload-time = "2026-11-20T01:59:24.486Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bb/6b/83233750eaa407df7d1c14df1fd0ed3be866fac5d185d7f879aa434b6b2f/langsmith-0.16.2.tar.gz", hash = "sha256:991592265e5ae7087d5ce0b77545ea593f0e4648e8f23178b12bb44be4ac3f96", size = 5128033, upload-time = "2026-11-24T15:03:07.309Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7a/7f/1ab9fe2a0fc733784fb37d29a5e54e514581ee955d68a57f1d2b377256d4/langsmith-0.15.1-py3-none-any.whl", hash = "sha256:9d8ddba87cd4812cbbf10f90aea63f82280a1df7cd8f6bfc446f83b23b62c246", size = 1033242, upload-time = "2026-11-20T01:59:22.304Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/1f/019524e293177be400f4f2e35c757e633763020e8d5dead75729b93a276a/langsmith-0.16.2-py3-none-any.whl", hash = "sha256:9553b6fa4d7520d4a0e597ffa2630002b3d5878248baa815917dab2d3e89bc4c", size = 1041005, upload-time = "2026-11-24T15:03:05.057Z" },
 ]
 
 [[package]]
@@ -1047,11 +1047,11 @@ wheels = [
 
 [[package]]
 name = "rolling-cost-cap"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/9f/4b/cbddedf72bfc5991499dbf094bb5fbd0de427860a9227c628dc2603eea1d/rolling_cost_cap-0.1.0.tar.gz", hash = "sha256:28bb927df48088a6bca2317b01d131c80b777dbc61307e51de635f4cd0707f76", size = 7945, upload-time = "2026-07-05T04:10:04.088Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/9f/9babc58edb5f84f549bae5ecf08373e26b831759887f8628d92947b4a17e/rolling_cost_cap-0.2.0.tar.gz", hash = "sha256:f9c72ce7a1c373f0146ad17186081be927bbf8321c5563f41075731b0425535b", size = 9519, upload-time = "2026-11-28T17:26:20.824Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/bd/33d596c9cd1403018f86832e0270d2be88c5c8e100e4aa3397782f76bcd1/rolling_cost_cap-0.1.0-py3-none-any.whl", hash = "sha256:a613d3c164cbbabd60d12fd3e61622da71421672d52a2c36ed7d4b1c15275cae", size = 6866, upload-time = "2026-07-05T04:10:02.952Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/5a/354eeeaa8222efec17f4f924b745ab6295d07e03c86612e18708e69c86de/rolling_cost_cap-0.2.0-py3-none-any.whl", hash = "sha256:fc043d1ecd8662a0efe855d0464085f3432beaf658ce29ad13943ea2b2af2c0d", size = 7677, upload-time = "2026-11-28T17:26:19.8Z" },
 ]
 
 [[package]]
@@ -1137,14 +1137,14 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.90,<2.0" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "httpx", specifier = ">=0.28" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "langgraph", specifier = ">=1.0.10,<2" },
-    { name = "langsmith", specifier = ">=0.2" },
+    { name = "langsmith", specifier = ">=0.16.2" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
     { name = "respx", marker = "extra == 'dev'" },
-    { name = "rolling-cost-cap", specifier = ">=0.1.0" },
+    { name = "rolling-cost-cap", specifier = ">=0.2.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
