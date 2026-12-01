@@ -2,7 +2,7 @@
 # layer carries build residue, none of which the running app needs: a
 # single-stage build put both in the final image and came out larger than the pip
 # build it replaced, despite installing fewer packages.
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 # Pinned rather than :latest so the image is reproducible.
 COPY --from=ghcr.io/astral-sh/uv:0.8.9 /uv /usr/local/bin/uv
@@ -31,7 +31,7 @@ COPY src/ src/
 # reverse.
 RUN uv sync --locked --no-editable
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH"
