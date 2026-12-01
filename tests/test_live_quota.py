@@ -223,3 +223,24 @@ def test_an_empty_address_is_rejected_before_the_ledger_is_touched(client, monke
 
     assert routes._live_traces_used() == 0
 
+
+
+def test_the_readme_burst_figure_matches_the_cap():
+    """The README says how many requests drain the month, so it has to be the cap.
+
+    It said 34 for a while, which is ATTOM's 200 divided by the six calls a
+    trace makes. That was the binding constraint before this app had a monthly
+    cap of its own. Now _LIVE_TRACES_PER_MONTH refuses first, so the number a
+    reader needs is 30, and the two sat two clauses apart in one sentence
+    disagreeing with each other.
+    """
+    import re
+    from pathlib import Path
+
+    from titletrace.api.routes import _LIVE_TRACES_PER_MONTH
+
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+    bursts = re.findall(r"one burst of (\d+) requests", readme)
+
+    assert bursts, "the sentence this pins has been reworded, so update this test with it"
+    assert bursts == [str(_LIVE_TRACES_PER_MONTH)], bursts
