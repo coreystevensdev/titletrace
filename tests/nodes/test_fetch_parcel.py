@@ -127,3 +127,26 @@ async def test_attom_network_error_is_upstream_error(client):
     assert "parcel" not in result
     assert "Parcel not found" not in result["error"]
     assert "network or upstream" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_parcel_short_circuits_after_a_parse_failure():
+    import httpx
+    import respx
+
+    from titletrace.clients.attom import _ATTOM_BASE
+    from titletrace.nodes.fetch_parcel import fetch_parcel
+
+    # parse_address writes an error for an address it cannot read or a state
+    # outside PA/NJ. Looking that up anyway spends an ATTOM call to be told
+    # what the regex already knew.
+    state = {"raw_address": "nonsense", "error": "Could not parse PA or NJ address"}
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            route = respx.get(url__startswith=_ATTOM_BASE).mock(
+                return_value=httpx.Response(200, json={"property": []})
+            )
+            assert await fetch_parcel(state, client) == {}
+
+    assert route.call_count == 0

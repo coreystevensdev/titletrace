@@ -244,3 +244,52 @@ def test_the_readme_burst_figure_matches_the_cap():
 
     assert bursts, "the sentence this pins has been reworded, so update this test with it"
     assert bursts == [str(_LIVE_TRACES_PER_MONTH)], bursts
+
+
+def test_live_is_off_without_an_anthropic_key(monkeypatch):
+    from titletrace.api import routes
+
+    monkeypatch.setenv("ATTOM_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    live, reason = routes._live_is_available()
+
+    # Vendor data with no model to write the report is a half-trace. The page
+    # shows this sentence, so it has to name which key is missing.
+    assert live is False
+    assert "No Anthropic key" in reason
+
+
+def test_live_is_off_once_the_model_budget_is_spent(monkeypatch, tmp_path):
+    from titletrace.api import routes
+
+    monkeypatch.setenv("ATTOM_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(routes, "_QUOTA_PATH", tmp_path / "quota.json")
+    monkeypatch.setattr(routes, "_counted_this_process", 0)
+    monkeypatch.setattr(routes, "_counted_month", "")
+    monkeypatch.setattr(routes, "_quota_unwritable", False)
+
+    class _Spent:
+        def check(self, _estimate):
+            return type(
+                "V", (), {"allowed": False, "trip": "monthly", "observed": 0.0}
+            )()
+
+    monkeypatch.setattr(routes, "_CAP", _Spent())
+
+    live, reason = routes._live_is_available()
+
+    # The ATTOM quota and the model budget are separate ceilings and either one
+    # closing is enough to serve from recordings.
+    assert live is False
+    assert "model budget" in reason
+
+
+def test_demo_trace_rejects_an_empty_address(client):
+    resp = client.post("/api/demo/trace", json={"address": "   "})
+
+    # Whitespace is not an address. Reaching the graph with one spends a
+    # live-trace from the month's share to parse nothing.
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "address is required"

@@ -177,7 +177,7 @@ _FEMA_BY_POINT = {
 }
 
 
-def _fema_response(params: dict) -> dict | None:
+def _fema_response(params: dict) -> dict:
     geometry = params.get("geometry", "")
     lon, _, lat = geometry.partition(",")
     key = (str(float(lon)) if lon else "", str(float(lat)) if lat else "")
@@ -195,10 +195,9 @@ def _handler(request: httpx.Request) -> httpx.Response:
     params = dict(request.url.params)
 
     if host == _FEMA:
-        body = _fema_response(params)
-        if body is None:
-            return httpx.Response(404, json={"error": "no recording"})
-        return httpx.Response(200, json=body)
+        # Always a dict: an unrecorded point comes back as an empty feature
+        # list, which is what FEMA returns for a point outside any flood zone.
+        return httpx.Response(200, json=_fema_response(params))
 
     for rec_host, rec_path, predicate, body in _RECORDINGS:
         if host != rec_host or path != rec_path:
