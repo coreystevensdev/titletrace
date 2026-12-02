@@ -77,3 +77,23 @@ async def test_fetch_flood_zone_with_subtype(client):
 
     assert result is not None
     assert "A" in result.zone_designation
+
+
+def test_an_unrecognised_zone_points_at_the_firm_panel():
+    from titletrace.clients.fema import _zone_description
+
+    # FEMA has designations this table does not carry. Inventing a description
+    # for one would be a flood determination nobody made, so the fallback sends
+    # the reader to the authoritative panel instead.
+    assert _zone_description("ZZZ") == "See FEMA FIRM panel for full designation"
+
+
+def test_an_esri_date_already_a_string_passes_through():
+    from titletrace.clients.fema import _esri_date
+
+    # ArcGIS returns EFF_DATE as epoch milliseconds from the live service and
+    # as an ISO string from the recorded fixtures. Dividing a string by 1000
+    # raises, and the nodes above catch httpx errors, not TypeError.
+    assert _esri_date("2015-01-01") == "2015-01-01"
+    assert _esri_date(None) is None
+    assert _esri_date(1420070400000) == "2015-01-01"

@@ -133,3 +133,94 @@ async def test_the_cap_is_shared_across_requests(monkeypatch):
 
 async def _coro(value):
     return value
+
+
+@pytest.mark.asyncio
+async def test_a_failed_trace_never_reaches_the_model(monkeypatch):
+    called = []
+
+    async def must_not_run(prompt):
+        called.append(prompt)
+
+    monkeypatch.setattr(node, "_call_model", must_not_run)
+
+    result = await node.synthesize_report(
+        {"raw_address": "nonsense", "error": "Could not parse PA or NJ address"}
+    )
+
+    # Every node downstream of parse_address runs regardless, so this is the
+    # guard that stops a dollar being spent writing a report about an address
+    # the regex already rejected.
+    assert result == {}
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_a_response_with_no_tool_block_degrades_instead_of_raising(monkeypatch):
+    class _TextOnly:
+        content = [type("B", (), {"type": "text", "text": "I am not sure."})()]
+
+    async def text_only(prompt):
+        return _TextOnly()
+
+    monkeypatch.setattr(node, "_call_model", text_only)
+
+    result = await node.synthesize_report(_state())
+
+    # tool_use_blocks[0] on an empty list is an IndexError, which would surface
+    # as a 500 rather than a page saying to retry. The spend is already
+    # reserved either way, so the caller at least learns why.
+    assert "Model did not return a structured report" in result["error"]
+
+
+def _restored_spend(monkeypatch, tmp_path, payload) -> float:
+    """monthly_spend after _restore_spend, which is the only thing it moves.
+
+    Probed with 0.01 because the per-call absolute ceiling is $0.25: a larger
+    amount is refused for a reason that has nothing to do with the ledger.
+    """
+    import json
+
+    ledger = tmp_path / "spend.json"
+    ledger.write_text(json.dumps(payload))
+    monkeypatch.setattr(node, "_LEDGER_PATH", ledger)
+    cap = node._build_cap(monthly_budget=1.00)
+    node._restore_spend(cap)
+    return cap.check(0.01).monthly_spend
+
+
+def _this_month() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def test_this_months_spend_is_carried_across_a_restart(monkeypatch, tmp_path):
+    # The control. Without it, the two zeros below could mean "the probe cannot
+    # see a restore" rather than "nothing was restored".
+    spend = _restored_spend(
+        monkeypatch, tmp_path, {"month": _this_month(), "spend": 0.42}
+    )
+
+    assert spend == pytest.approx(0.42)
+
+
+def test_a_ledger_from_last_month_does_not_carry_forward(monkeypatch, tmp_path):
+    spend = _restored_spend(monkeypatch, tmp_path, {"month": "1999-01", "spend": 0.99})
+
+    # The budget is monthly. Replaying a spent month into a new one would
+    # refuse the first request of every month following a busy one.
+    assert spend == 0.0
+
+
+def test_a_ledger_recording_nothing_spent_records_nothing(monkeypatch, tmp_path):
+    spend = _restored_spend(monkeypatch, tmp_path, {"month": _this_month(), "spend": 0})
+
+    # Zero would be replayed as one entry if the guard went, and the rolling
+    # median window would carry a 0.0 sample for a call that never happened.
+    #
+    # Note: `if amount > 0` survives deletion here on purpose. Recording 0.0
+    # adds nothing to the monthly total, and the median needs min_samples=5
+    # before it reports anything, so a single phantom sample is invisible to
+    # any assertion a one-entry ledger can make. Kept as a stated intent.
+    assert spend == 0.0

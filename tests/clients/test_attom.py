@@ -306,3 +306,80 @@ async def test_search_liens_attom_excludes_encumbrance_type(client):
         liens = await search_liens_attom(client, "NJ-001-ABC", "NJ")
 
     assert liens == []
+
+
+@pytest.mark.asyncio
+async def test_zoning_on_an_unknown_address_is_none_not_an_empty_record():
+    import httpx
+    import respx
+
+    from titletrace.clients.attom import _ATTOM_BASE, fetch_zoning_attom
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            respx.get(f"{_ATTOM_BASE}/property/detail").mock(
+                return_value=httpx.Response(200, json={"property": []})
+            )
+            assert (
+                await fetch_zoning_attom(client, "1 Nowhere St", "Trenton, NJ") is None
+            )
+
+    # props[0] on an empty list is an IndexError, and a ZoningResult of
+    # "Unknown" would read as a determination the vendor never made.
+
+
+@pytest.mark.asyncio
+async def test_lienholder_details_walks_past_a_property_with_no_liens():
+    import httpx
+    import respx
+
+    from titletrace.clients.attom import _ATTOM_BASE, fetch_lienholder_details_attom
+
+    payload = {
+        "property": [
+            {"liens": []},
+            {"liens": [{"lienType": "mortgage", "lienHolderName": "First Bank"}]},
+        ]
+    }
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            respx.get(f"{_ATTOM_BASE}/alllien/detail").mock(
+                return_value=httpx.Response(200, json=payload)
+            )
+            details = await fetch_lienholder_details_attom(client, "NJ-001-ABC", "NJ")
+
+    # ATTOM returns one entry per matched property and the first can be empty,
+    # so stopping at it would report a clear title on an encumbered parcel.
+    assert [d.lienholder_name for d in details] == ["First Bank"]
+
+
+@pytest.mark.asyncio
+async def test_a_tax_claim_with_no_year_still_returns_its_amount():
+    import httpx
+    import respx
+
+    from titletrace.clients.attom import _ATTOM_BASE, fetch_tax_claim_detail_attom
+
+    # The first property item carries no liens, which is how ATTOM answers when
+    # a parcel matched but the lien index has nothing for it yet. Returning None
+    # there would report a clear title while a claim sits in the next item.
+    payload = {
+        "property": [
+            {"liens": []},
+            {"liens": [{"lienAmt": "4210.55"}]},
+        ]
+    }
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            respx.get(f"{_ATTOM_BASE}/alllien/detail").mock(
+                return_value=httpx.Response(200, json=payload)
+            )
+            detail = await fetch_tax_claim_detail_attom(client, "NJ-001-ABC", "NJ")
+
+    # Neither taxYear nor recordingDate is guaranteed. The amount is the part a
+    # buyer needs, so a missing year must not cost them the figure.
+    assert detail is not None
+    assert detail.claim_year is None
+    assert detail.amount == pytest.approx(4210.55)

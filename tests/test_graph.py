@@ -312,3 +312,34 @@ async def test_search_liens_and_encumbrances_nodes_share_one_attom_call():
     assert route.call_count == 1
     assert len(liens_result["liens"]) == 1
     assert len(enc_result["encumbrances"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "node,expected",
+    [
+        (_fetch_ownership, {"ownership_history": []}),
+        (_search_liens, {"liens": []}),
+        (_search_encumbrances, {"encumbrances": []}),
+        (_fetch_lienholder_detail, {"lienholder_details": []}),
+        (_fetch_tax_claim_detail, {"tax_claim_detail": None}),
+    ],
+    ids=["ownership", "liens", "encumbrances", "lienholder_detail", "tax_claim_detail"],
+)
+async def test_a_node_with_no_parcel_spends_no_vendor_call(node, expected):
+    """Five nodes, one guard each, and the point is the request not sent.
+
+    Every one of these keys off parcel.parcel_id, so without a parcel there is
+    no APN to ask about. ATTOM's free tier is 200 calls a month and the fan-out
+    is five wide, so a parcel lookup that came back empty would otherwise burn
+    five of them to receive five empty answers.
+    """
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            attom = respx.get(url__startswith=_ATTOM_BASE).mock(
+                return_value=httpx.Response(200, json={"property": []})
+            )
+            result = await node({"parcel": None, "state": "NJ"}, client)
+
+    assert result == expected
+    assert attom.call_count == 0

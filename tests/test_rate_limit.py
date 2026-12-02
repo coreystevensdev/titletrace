@@ -476,3 +476,20 @@ def test_a_request_the_ledger_refuses_costs_no_throttle_slot(client, monkeypatch
     assert codes == [503, 503, 503], codes
     assert len(rate_limit._hits[rate_limit.bucket_for("5.6.7.8")]) == 0
 
+
+
+def test_sweep_evicts_a_bucket_whose_last_hit_is_older_than_the_window():
+    from titletrace.api.rate_limit import _GLOBAL_KEY, _hits, _sweep, reset_for_tests
+
+    reset_for_tests()
+    _hits["1.2.3.4"] = [100.0]
+    _hits["5.6.7.8"] = [900.0]
+    _hits[_GLOBAL_KEY] = [100.0]
+
+    _sweep(cutoff=500.0)
+
+    # Without the eviction the map grows for the life of the process, which is
+    # what the bucket ceiling is there to bound. The global key is exempt by
+    # design: it is the shared fallback, not a caller.
+    assert sorted(_hits) == sorted([_GLOBAL_KEY, "5.6.7.8"])
+    reset_for_tests()

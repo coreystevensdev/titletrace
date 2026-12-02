@@ -143,3 +143,14 @@ async def test_an_unrecorded_philadelphia_address_returns_no_parcel():
     # Nothing downstream should have invented content for it either.
     assert result.get("ownership_history") == []
     assert result.get("liens") == []
+
+
+def test_an_unrecorded_point_reads_as_no_flood_zone():
+    from titletrace.demo import _fema_response
+
+    body = _fema_response({"geometry": "-75.0,40.0"})
+
+    # FEMA answers a point outside every mapped zone with an empty feature
+    # list, so the recording has to say the same thing rather than 404. A 404
+    # would surface as a dead trace instead of "Zone X, no determination".
+    assert body == {"features": []}

@@ -40,3 +40,82 @@ def test_zero_is_preserved_not_swallowed():
     assert as_float("0") == 0.0
     assert as_float(0) == 0.0
     assert as_int("0") == 0
+
+
+@pytest.fixture
+def no_backoff(monkeypatch):
+    """The real delays are 1s, 2s, 4s. Recorded rather than slept."""
+    slept = []
+
+    async def fake_sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr("titletrace.clients._base.asyncio.sleep", fake_sleep)
+    return slept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 503])
+async def test_a_retryable_status_is_retried_and_then_succeeds(no_backoff, status):
+    import httpx
+    import respx
+
+    from titletrace.clients._base import get_json
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            route = respx.get("https://vendor.test/x").mock(
+                side_effect=[
+                    httpx.Response(status),
+                    httpx.Response(status),
+                    httpx.Response(200, json={"ok": True}),
+                ]
+            )
+            assert await get_json(client, "https://vendor.test/x") == {"ok": True}
+
+    # 429 is ATTOM throttling rather than refusing. Giving up on the first one
+    # would drop a trace that was going to work on the next attempt.
+    assert route.call_count == 3
+    assert no_backoff == [1.0, 2.0]
+
+
+@pytest.mark.asyncio
+async def test_retries_are_bounded_and_the_last_failure_is_raised(no_backoff):
+    import httpx
+    import respx
+
+    from titletrace.clients._base import _MAX_RETRIES, get_json
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            route = respx.get("https://vendor.test/x").mock(
+                return_value=httpx.Response(429)
+            )
+            with pytest.raises(httpx.HTTPStatusError):
+                await get_json(client, "https://vendor.test/x")
+
+    # A vendor that is throttling everything must not be hammered forever: the
+    # last attempt stops retrying and lets raise_for_status through, so the
+    # node above can log and degrade.
+    assert route.call_count == _MAX_RETRIES + 1
+    assert no_backoff == [1.0, 2.0, 4.0]
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_on_every_attempt_raises_the_timeout_itself(no_backoff):
+    import httpx
+    import respx
+
+    from titletrace.clients._base import _MAX_RETRIES, get_json
+
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            route = respx.get("https://vendor.test/x").mock(
+                side_effect=httpx.TimeoutException("too slow")
+            )
+            with pytest.raises(httpx.TimeoutException):
+                await get_json(client, "https://vendor.test/x")
+
+    # The timeout branch keeps last_exc so the caller sees what actually
+    # happened, rather than the generic exhausted-retries RequestError.
+    assert route.call_count == _MAX_RETRIES + 1
