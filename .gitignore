@@ -16,3 +16,6 @@ AGENTS.md
 
 .claude/
 eval/trajectory.json
+
+# pytest-cov writes this on every --cov run
+.coverage
