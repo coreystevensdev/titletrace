@@ -293,3 +293,32 @@ def test_demo_trace_rejects_an_empty_address(client):
     # live-trace from the month's share to parse nothing.
     assert resp.status_code == 422
     assert resp.json()["detail"] == "address is required"
+
+
+def test_an_unreadable_quota_ledger_counts_as_fully_used(monkeypatch, tmp_path):
+    from titletrace.api import routes
+
+    bad = tmp_path / "quota.json"
+    bad.write_text("{truncated")
+    monkeypatch.setattr(routes, "_QUOTA_PATH", bad)
+    monkeypatch.setattr(routes, "_counted_this_process", 0)
+    monkeypatch.setattr(routes, "_counted_month", "")
+
+    used = routes._live_traces_used()
+
+    # Unreadable is not evidence of unused. Reading a half-written ledger as
+    # zero hands out a fresh month's worth of ATTOM calls on every restart,
+    # which is the one failure here that spends real quota.
+    assert used == routes._LIVE_TRACES_PER_MONTH
+
+
+def test_a_missing_quota_ledger_counts_as_unused(monkeypatch, tmp_path):
+    from titletrace.api import routes
+
+    monkeypatch.setattr(routes, "_QUOTA_PATH", tmp_path / "absent.json")
+    monkeypatch.setattr(routes, "_counted_this_process", 0)
+    monkeypatch.setattr(routes, "_counted_month", "")
+
+    # A first boot has no file, which is different from a corrupt one and must
+    # not lock live mode off before a single trace has run.
+    assert routes._live_traces_used() == 0
