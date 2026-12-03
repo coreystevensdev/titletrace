@@ -224,3 +224,90 @@ def test_a_ledger_recording_nothing_spent_records_nothing(monkeypatch, tmp_path)
     # before it reports anything, so a single phantom sample is invisible to
     # any assertion a one-entry ledger can make. Kept as a stated intent.
     assert spend == 0.0
+
+
+def test_the_anthropic_client_is_built_once(monkeypatch):
+    built = []
+
+    class _FakeAsyncAnthropic:
+        def __init__(self, api_key):
+            built.append(api_key)
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(node.anthropic, "AsyncAnthropic", _FakeAsyncAnthropic)
+    monkeypatch.setattr(node, "_CLIENT", None)
+
+    first = node._get_client()
+    second = node._get_client()
+
+    # One client per process. A second would open its own connection pool for
+    # every request, and the key is read here and nowhere else.
+    assert first is second
+    assert built == ["test-key"]
+
+
+def test_a_missing_anthropic_key_fails_at_construction(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(node, "_CLIENT", None)
+
+    # os.environ[...] rather than .get: an unset key is a KeyError here instead
+    # of a 401 from Anthropic after the budget has already been reserved.
+    with pytest.raises(KeyError):
+        node._get_client()
+
+
+def test_the_spend_ledger_is_written_atomically(monkeypatch, tmp_path):
+    import json
+
+    ledger = tmp_path / "nested" / "spend.json"
+    monkeypatch.setattr(node, "_LEDGER_PATH", ledger)
+    cap = node._build_cap(monthly_budget=1.00)
+    cap.record(0.10)
+
+    node._persist_spend(cap)
+
+    # Written to a .tmp and renamed, so a crash mid-write cannot leave a
+    # truncated file that _restore_spend would read as nothing spent.
+    assert json.loads(ledger.read_text())["spend"] == pytest.approx(0.10)
+    assert not list(ledger.parent.glob("*.tmp"))
+
+
+def test_an_unwritable_ledger_is_logged_and_not_raised(monkeypatch, tmp_path, caplog):
+    import logging
+
+    # A path whose parent is a file, so mkdir raises. The alternative is a
+    # report that fails after the model has already been paid for.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    monkeypatch.setattr(node, "_LEDGER_PATH", blocker / "spend.json")
+    cap = node._build_cap(monthly_budget=1.00)
+
+    with caplog.at_level(logging.WARNING, logger="titletrace.nodes.synthesize_report"):
+        node._persist_spend(cap)
+
+    assert any("spend_ledger_write_failed" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_call_model_forces_the_report_tool(monkeypatch):
+    sent = {}
+
+    class _Messages:
+        async def create(self, **kwargs):
+            sent.update(kwargs)
+            return "response"
+
+    class _FakeClient:
+        messages = _Messages()
+
+    monkeypatch.setattr(node, "_get_client", lambda: _FakeClient())
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-test")
+
+    assert await node._call_model("prompt text") == "response"
+
+    # tool_choice forced, because the node reads tool_use_blocks[0] and a
+    # prose-only reply degrades to "retry the request" after paying for it.
+    assert sent["tool_choice"] == {"type": "tool", "name": "submit_report"}
+    assert sent["tools"] == [node._REPORT_TOOL]
+    assert sent["model"] == "claude-test"
+    assert sent["max_tokens"] == node._MAX_OUTPUT_TOKENS
