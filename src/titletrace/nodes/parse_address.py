@@ -14,8 +14,12 @@ from titletrace.state import TraceState
 # Two-letter state abbreviations supported in v1.
 _SUPPORTED_STATES = {"PA", "NJ"}
 
+# Any two-letter state, not just the supported ones, so an out-of-area address
+# reaches the coverage check below and gets told which state it named. Narrowed
+# to PA|NJ this matched nothing for a NY address and the caller got a format
+# complaint about an address that was formatted fine.
 _STATE_RE = re.compile(
-    r",\s*(?P<city>[^,]+),?\s+(?P<state>PA|NJ|pa|nj)\s+(?P<zip>\d{5}(?:-\d{4})?)",
+    r",\s*(?P<city>[^,]+),?\s+(?P<state>[A-Za-z]{2})\s+(?P<zip>\d{5}(?:-\d{4})?)",
     re.IGNORECASE,
 )
 
