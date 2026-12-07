@@ -16,6 +16,15 @@ curl -X POST localhost:8000/api/trace \
   -d '{"address": "1234 Market St, Philadelphia, PA 19107"}'
 ```
 
+## Engineering at a glance
+
+- LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
+- Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
+- Structured report generation via Claude tool calls, with explicit missing-data reporting.
+- Reported 221 tests using pytest and respx; see evaluation and limitations below.
+
+[Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
+
 ## Problem
 
 Title searches in PA and NJ require pulling data from five separate sources: parcel registries, lien databases, tax records, zoning classifications, and FEMA flood zone maps. A human title examiner checks each source manually and writes a narrative summary. The process takes hours and is error-prone when any single source returns stale data.
