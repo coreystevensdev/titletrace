@@ -383,3 +383,27 @@ async def test_a_tax_claim_with_no_year_still_returns_its_amount():
     assert detail is not None
     assert detail.claim_year is None
     assert detail.amount == pytest.approx(4210.55)
+
+
+@pytest.mark.asyncio
+async def test_no_match_is_an_empty_result_not_a_failure():
+    """ATTOM answers "nothing on record" with a 400, so the status can't tell on its own."""
+    body = {"status": {"code": 1, "msg": "SuccessWithoutResult", "total": 0}, "property": []}
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(400, json=body))
+        async with httpx.AsyncClient() as client:
+            assert await search_liens_attom(client, "no-match", "NJ") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [
+    httpx.Response(400, json={"status": {"msg": "Invalid Parameter(s) In Request"}}),
+    httpx.Response(200, json={"status": {"msg": "SuccessWithResult"}}),
+    httpx.Response(200, text="<html>down for maintenance</html>"),
+], ids=["another 400", "no property list", "not json"])
+async def test_a_bad_answer_is_a_failure_not_an_empty_result(answer):
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=answer)
+        async with httpx.AsyncClient() as client:
+            with pytest.raises((httpx.HTTPStatusError, httpx.RequestError)):
+                await search_liens_attom(client, "bad-answer", "NJ")

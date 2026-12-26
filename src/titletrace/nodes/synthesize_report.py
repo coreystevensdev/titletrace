@@ -77,6 +77,13 @@ _REPORT_TOOL = {
 }
 
 
+_COUNTED = {
+    "ownership history": "ownership_history_count",
+    "liens": "lien_count",
+    "encumbrances": "encumbrance_count",
+}
+
+
 def _count(name: str, rows: list, failed: list[str]) -> str:
     return "unavailable, the lookup failed" if name in failed else str(len(rows))
 
@@ -240,7 +247,7 @@ async def synthesize_report(state: TraceState) -> dict:
             )
             return {"error": (
                 "Report generation is paused: this deployment's monthly model budget is spent. "
-                "The property data above was still gathered in full."
+                "The property data above was still gathered."
             )}
         _CAP.record(estimate)
         _persist_spend(_CAP)
@@ -265,7 +272,10 @@ async def synthesize_report(state: TraceState) -> dict:
         **{k: v for k, v in args.items() if k in TraceReport.model_fields},
     )
     failed = state.get("failed_lookups") or []
-    if failed:
-        report.data_gaps += [f"{name} lookup failed" for name in failed]
+    for name in failed:
+        report.data_gaps.append(f"{name} lookup failed")
+        if name in _COUNTED:
+            setattr(report, _COUNTED[name], None)
+    if failed and report.confidence == "full":
         report.confidence = "partial"
     return {"report": report}

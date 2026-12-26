@@ -107,10 +107,10 @@ class TraceReport(BaseModel):
     parcel_id: str | None = None
     address: str
     current_owner: str | None = None
-    ownership_history_count: int = 0
-    lien_count: int = 0
+    ownership_history_count: int | None = 0
+    lien_count: int | None = 0
     lien_summary: str | None = None
-    encumbrance_count: int = 0
+    encumbrance_count: int | None = 0
     tax_delinquent: bool | None = None
     tax_balance_due: float | None = None
     zoning: str | None = None

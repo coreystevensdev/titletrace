@@ -112,19 +112,21 @@ async def test_an_unreadable_ledger_does_not_grant_a_fresh_budget(monkeypatch, t
 
 
 @pytest.mark.asyncio
-async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_out(monkeypatch):
+@pytest.mark.parametrize("claimed, kept", [("full", "partial"), ("minimal", "minimal")])
+async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_out(monkeypatch, claimed, kept):
     """The prompt asks for every gap. This is what holds when it isn't followed."""
-    class Overconfident(_Resp):
+    class Resp(_Resp):
         class _Block:
             type = "tool_use"
-            input = {"confidence": "full", "data_gaps": ["no zoning record"]}
+            input = {"confidence": claimed, "lien_count": 0, "data_gaps": ["one owner on record"]}
 
         content = [_Block()]
 
     async def call(prompt):
-        return Overconfident()
+        return Resp()
 
     monkeypatch.setattr(node, "_call_model", call)
-    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens"]}))["report"]
-    assert report.data_gaps == ["no zoning record", "liens lookup failed"]
-    assert report.confidence == "partial"
+    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens", "zoning"]}))["report"]
+    assert report.data_gaps == ["one owner on record", "liens lookup failed", "zoning lookup failed"]
+    assert report.lien_count is None
+    assert report.confidence == kept

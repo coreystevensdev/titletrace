@@ -1,7 +1,7 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![224 tests](https://img.shields.io/badge/tests-224-brightgreen)
+![229 tests](https://img.shields.io/badge/tests-229-brightgreen)
 
 TitleTrace is a property-record research assistant for Pennsylvania and New Jersey. A LangGraph agent retrieves parcel data, runs five concurrent lookups, conditionally investigates liens and tax claims, and requests a structured report from Claude.
 
@@ -16,7 +16,7 @@ TitleTrace is a property-record research assistant for Pennsylvania and New Jers
 - Conditional follow-up based on lien and tax findings.
 - Structured Claude report with missing-data indicators, using selected fields rather than raw provider payloads or credentials.
 - Recorded demo mode, estimated model-cost reservations and monthly live-trace quotas.
-- 224 tests (pytest + respx), a 100% combined coverage gate and offline trajectory evaluation.
+- 229 tests (pytest + respx), a 100% combined coverage gate and offline trajectory evaluation.
 
 ## Architecture
 
@@ -75,7 +75,7 @@ uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 uv run --frozen python -m eval.trajectory
 ```
 
-All 224 tests run without any API keys. CI checks lint, tests, the combined statement-and-branch coverage gate, trajectory evaluation, and README test-count consistency.
+All 229 tests run without any API keys. CI checks lint, tests, the combined statement-and-branch coverage gate, trajectory evaluation, and README test-count consistency.
 
 The offline trajectory harness scores seven workflow properties across three recorded addresses, including fan-out completeness, provider routing and conditional follow-up. It checks graph execution, not elapsed-time concurrency. A separate output harness covers five golden cases; it requires live keys for successful in-scope retrieval and is not a measure of legal title accuracy.
 

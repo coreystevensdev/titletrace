@@ -434,7 +434,7 @@ function render(d) {
       : "Nothing encumbered, so the branch was not taken. That is the point of it being conditional.",
     drilled
       ? `<div class="panel">${facts([
-          ["Lienholders traced", why("lienholder details") ?? (d.lienholder_details || []).length],
+          ["Lienholders traced", why("liens") ?? why("lienholder details") ?? (d.lienholder_details || []).length],
           ["Tax claim detail", d.tax_claim_detail ? "retrieved" : why("tax claim detail")],
         ])}</div>`
       : "",
