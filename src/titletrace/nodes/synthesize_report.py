@@ -77,10 +77,14 @@ _REPORT_TOOL = {
 }
 
 
-_COUNTED = {
-    "ownership history": "ownership_history_count",
-    "liens": "lien_count",
-    "encumbrances": "encumbrance_count",
+# what the report may not claim once that lookup has failed
+_BLANKED = {
+    "ownership history": ("ownership_history_count",),
+    "liens": ("lien_count", "lien_summary"),
+    "encumbrances": ("encumbrance_count",),
+    "tax status": ("tax_delinquent", "tax_balance_due"),
+    "zoning": ("zoning",),
+    "flood zone": ("flood_zone",),
 }
 
 
@@ -274,8 +278,8 @@ async def synthesize_report(state: TraceState) -> dict:
     failed = state.get("failed_lookups") or []
     for name in failed:
         report.data_gaps.append(f"{name} lookup failed")
-        if name in _COUNTED:
-            setattr(report, _COUNTED[name], None)
+        for field in _BLANKED.get(name, ()):
+            setattr(report, field, None)
     if failed and report.confidence == "full":
         report.confidence = "partial"
     return {"report": report}

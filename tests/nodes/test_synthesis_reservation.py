@@ -118,7 +118,8 @@ async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_ou
     class Resp(_Resp):
         class _Block:
             type = "tool_use"
-            input = {"confidence": claimed, "lien_count": 0, "data_gaps": ["one owner on record"]}
+            input = {"confidence": claimed, "lien_count": 0, "lien_summary": "No liens found.",
+                     "tax_delinquent": False, "data_gaps": ["one owner on record"]}
 
         content = [_Block()]
 
@@ -126,7 +127,7 @@ async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_ou
         return Resp()
 
     monkeypatch.setattr(node, "_call_model", call)
-    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens", "zoning"]}))["report"]
-    assert report.data_gaps == ["one owner on record", "liens lookup failed", "zoning lookup failed"]
-    assert report.lien_count is None
+    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens", "tax status"]}))["report"]
+    assert report.data_gaps == ["one owner on record", "liens lookup failed", "tax status lookup failed"]
+    assert (report.lien_count, report.lien_summary, report.tax_delinquent) == (None, None, None)
     assert report.confidence == kept
