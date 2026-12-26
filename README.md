@@ -37,13 +37,17 @@ This checks the steps, not the writing. A second set checks the end result, but 
 ## Architecture
 
 ```mermaid
-flowchart LR
-    A["Address"] --> P["Find the property"]
-    P -->|not found| X["Stop, no report"]
-    P --> L["Five lookups at once<br/>deeds, liens, other claims,<br/>zoning, flood zone"]
-    L --> T["Work out<br/>tax status"]
+---
+config:
+  flowchart:
+    wrappingWidth: 280
+---
+flowchart TB
+    P["Find the property"] -->|not found| X["Stop, no report"]
+    P --> L["Look up deeds, liens, other claims,<br/>zoning and flood zone at once"]
+    L --> T["Work out tax status"]
     T -->|lien or unpaid tax| F["Get the details"]
-    T -->|neither| R["Claude writes<br/>the report"]
+    T -->|neither| R["Claude writes the report"]
     F --> R
 ```
 
