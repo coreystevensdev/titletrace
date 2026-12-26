@@ -71,7 +71,10 @@ async def get_json(
                 delay *= 2
                 continue
             resp.raise_for_status()
-            return resp.json()
+            try:
+                return resp.json()
+            except ValueError as exc:
+                raise httpx.DecodingError(f"not JSON from {url}", request=resp.request) from exc
         except httpx.TimeoutException as exc:
             last_exc = exc
             if attempt < _MAX_RETRIES:

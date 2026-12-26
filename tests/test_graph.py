@@ -176,7 +176,7 @@ async def test_fetch_ownership_degrades_on_500():
         respx.get(f"{_ATTOM_BASE}/saleshistory/basichistory").mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_ownership(state, client)
-    assert result == {"ownership_history": []}
+    assert result == {"ownership_history": [], "failed_lookups": ["ownership history"]}
 
 
 @pytest.mark.asyncio
@@ -186,7 +186,7 @@ async def test_fetch_ownership_degrades_on_network_error():
         respx.get(f"{_ATTOM_BASE}/saleshistory/basichistory").mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _fetch_ownership(state, client)
-    assert result == {"ownership_history": []}
+    assert result == {"ownership_history": [], "failed_lookups": ["ownership history"]}
 
 
 @pytest.mark.asyncio
@@ -196,7 +196,7 @@ async def test_search_liens_degrades_on_500():
         respx.get(LIEN_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _search_liens(state, client)
-    assert result == {"liens": []}
+    assert result == {"liens": [], "failed_lookups": ["liens"]}
 
 
 @pytest.mark.asyncio
@@ -206,7 +206,7 @@ async def test_search_liens_degrades_on_network_error():
         respx.get(LIEN_URL).mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _search_liens(state, client)
-    assert result == {"liens": []}
+    assert result == {"liens": [], "failed_lookups": ["liens"]}
 
 
 @pytest.mark.asyncio
@@ -216,7 +216,7 @@ async def test_search_encumbrances_degrades_on_500():
         respx.get(LIEN_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _search_encumbrances(state, client)
-    assert result == {"encumbrances": []}
+    assert result == {"encumbrances": [], "failed_lookups": ["encumbrances"]}
 
 
 @pytest.mark.asyncio
@@ -226,7 +226,7 @@ async def test_fetch_zoning_degrades_on_500():
         respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None}
+    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
 
 
 @pytest.mark.asyncio
@@ -236,7 +236,7 @@ async def test_fetch_zoning_degrades_on_network_error():
         respx.get(PARCEL_DETAIL_URL).mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None}
+    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
 
 
 @pytest.mark.asyncio
@@ -253,7 +253,7 @@ async def test_determine_tax_status_philadelphia_degrades_on_500():
         respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
-    assert result == {"tax_status": None}
+    assert result == {"tax_status": None, "failed_lookups": ["tax status"]}
 
 
 @pytest.mark.asyncio
@@ -263,7 +263,7 @@ async def test_fetch_flood_zone_degrades_on_500():
         respx.get(_FEMA_BASE).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_flood_zone(state, client)
-    assert result == {"flood_zone": None}
+    assert result == {"flood_zone": None, "failed_lookups": ["flood zone"]}
 
 
 @pytest.mark.asyncio
@@ -273,7 +273,7 @@ async def test_fetch_lienholder_detail_degrades_on_500():
         respx.get(LIEN_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_lienholder_detail(state, client)
-    assert result == {"lienholder_details": []}
+    assert result == {"lienholder_details": [], "failed_lookups": ["lienholder details"]}
 
 
 @pytest.mark.asyncio
@@ -283,7 +283,7 @@ async def test_fetch_tax_claim_detail_degrades_on_network_error():
         respx.get(LIEN_URL).mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _fetch_tax_claim_detail(state, client)
-    assert result == {"tax_claim_detail": None}
+    assert result == {"tax_claim_detail": None, "failed_lookups": ["tax claim detail"]}
 
 
 @pytest.mark.asyncio
@@ -343,3 +343,14 @@ async def test_a_node_with_no_parcel_spends_no_vendor_call(node, expected):
 
     assert result == expected
     assert attom.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lien_lookup_leaves_tax_status_unknown():
+    """Outside Philadelphia the lien list is the only delinquency signal, so an
+    empty one left by a failure can't be read as taxes paid."""
+    state = {"raw_address": "100 Broad St, Trenton, NJ 08608", "city": "Trenton", "state": "NJ",
+             "parcel": _parcel(), "liens": [], "failed_lookups": ["liens"]}
+    async with httpx.AsyncClient() as client:
+        result = await _determine_tax_status(state, client)
+    assert result == {"tax_status": None, "failed_lookups": ["tax status"]}

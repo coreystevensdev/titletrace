@@ -34,19 +34,32 @@ def _headers() -> dict[str, str]:
     return {"apikey": key, "accept": "application/json"}
 
 
+async def _properties(client: httpx.AsyncClient, path: str, params: dict[str, str]) -> list[dict]:
+    """The records in one ATTOM answer.
+
+    "Nothing on record" arrives as a 400 whose body says SuccessWithoutResult,
+    so that one is an empty list. An answer with no property list at all has to
+    fail, because read as empty it would pass for a clean record.
+    """
+    url = f"{_ATTOM_BASE}{path}"
+    try:
+        data = await get_json(client, url, params=params, headers=_headers())
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 400 and "SuccessWithoutResult" in exc.response.text:
+            return []
+        raise
+    if not isinstance(data, dict) or not isinstance(data.get("property"), list):
+        raise httpx.DecodingError(f"no property list from {url}")
+    return data["property"]
+
+
 async def fetch_parcel_attom(
     client: httpx.AsyncClient,
     address1: str,
     address2: str,
 ) -> ParcelResult | None:
     """Fetch parcel details by street address. address1 = street, address2 = city+state+zip."""
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/property/detail",
-        params={"address1": address1, "address2": address2},
-        headers=_headers(),
-    )
-    props = data.get("property", [])
+    props = await _properties(client, "/property/detail", {"address1": address1, "address2": address2})
     if not props:
         return None
     p = props[0]
@@ -78,14 +91,9 @@ async def fetch_ownership_attom(
     limit: int = 10,
 ) -> list[OwnerRecord]:
     """Fetch deed/sale transfer history from ATTOM."""
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/saleshistory/basichistory",
-        params={"address1": address1, "address2": address2},
-        headers=_headers(),
-    )
+    props = await _properties(client, "/saleshistory/basichistory", {"address1": address1, "address2": address2})
     records = []
-    for sale in data.get("property", [])[:limit]:
+    for sale in props[:limit]:
         s = sale.get("sale", {})
         records.append(
             OwnerRecord(
@@ -111,14 +119,9 @@ _inflight_lien_fetches: dict[tuple[str, str], asyncio.Task] = {}
 
 
 async def _get_lien_items(client: httpx.AsyncClient, apn: str, state: str) -> list[dict]:
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/alllien/detail",
-        params={"apn": apn, "state": state},
-        headers=_headers(),
-    )
+    props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state})
     items: list[dict] = []
-    for prop in data.get("property", []):
+    for prop in props:
         items.extend(prop.get("liens", []))
     return items
 
@@ -179,13 +182,7 @@ async def fetch_zoning_attom(
     address2: str,
 ) -> ZoningResult | None:
     """Fetch zoning classification from ATTOM."""
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/property/detail",
-        params={"address1": address1, "address2": address2},
-        headers=_headers(),
-    )
-    props = data.get("property", [])
+    props = await _properties(client, "/property/detail", {"address1": address1, "address2": address2})
     if not props:
         return None
     summary = props[0].get("summary", {})
@@ -206,14 +203,9 @@ async def fetch_lienholder_details_attom(
     """Fetch lienholder name, address, and UCC filing numbers from ATTOM."""
     # Same /alllien/detail endpoint as search_liens_attom; maps the richer
     # per-lienholder fields (address, UCC filing number) skipped in the initial pass.
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/alllien/detail",
-        params={"apn": apn, "state": state},
-        headers=_headers(),
-    )
+    props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state})
     details: list[LienholderDetail] = []
-    for item in data.get("property", []):
+    for item in props:
         for lien in item.get("liens", []):
             details.append(
                 LienholderDetail(
@@ -235,13 +227,8 @@ async def fetch_tax_claim_detail_attom(
     """Fetch tax lien claim detail from ATTOM; filters to taxlien type, returns first match."""
     # Called only after determine_tax_status confirmed delinquency. An empty response means
     # the lien is not yet recorded in ATTOM due to county recording lag.
-    data = await get_json(
-        client,
-        f"{_ATTOM_BASE}/alllien/detail",
-        params={"apn": apn, "state": state, "lienType": "taxlien"},
-        headers=_headers(),
-    )
-    for item in data.get("property", []):
+    props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state, "lienType": "taxlien"})
+    for item in props:
         for lien in item.get("liens", []):
             claim_year: int | None = None
             raw_year = lien.get("taxYear") or lien.get("recordingDate", "")

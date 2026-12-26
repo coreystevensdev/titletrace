@@ -109,3 +109,25 @@ async def test_an_unreadable_ledger_does_not_grant_a_fresh_budget(monkeypatch, t
     node._restore_spend(cap)
 
     assert cap.monthly_spend >= 0.10, "an unreadable ledger should read as spent, not as zero"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claimed, kept", [("full", "partial"), ("minimal", "minimal")])
+async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_out(monkeypatch, claimed, kept):
+    """The prompt asks for every gap. This is what holds when it isn't followed."""
+    class Resp(_Resp):
+        class _Block:
+            type = "tool_use"
+            input = {"confidence": claimed, "lien_count": 0, "lien_summary": "No liens found.",
+                     "tax_delinquent": False, "data_gaps": ["one owner on record"]}
+
+        content = [_Block()]
+
+    async def call(prompt):
+        return Resp()
+
+    monkeypatch.setattr(node, "_call_model", call)
+    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens", "tax status"]}))["report"]
+    assert report.data_gaps == ["one owner on record", "liens lookup failed", "tax status lookup failed"]
+    assert (report.lien_count, report.lien_summary, report.tax_delinquent) == (None, None, None)
+    assert report.confidence == kept
