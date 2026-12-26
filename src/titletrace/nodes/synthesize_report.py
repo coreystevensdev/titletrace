@@ -77,6 +77,21 @@ _REPORT_TOOL = {
 }
 
 
+# what the report may not claim once that lookup has failed
+_BLANKED = {
+    "ownership history": ("ownership_history_count",),
+    "liens": ("lien_count", "lien_summary"),
+    "encumbrances": ("encumbrance_count",),
+    "tax status": ("tax_delinquent", "tax_balance_due"),
+    "zoning": ("zoning",),
+    "flood zone": ("flood_zone",),
+}
+
+
+def _count(name: str, rows: list, failed: list[str]) -> str:
+    return "unavailable, the lookup failed" if name in failed else str(len(rows))
+
+
 def _build_prompt(state: TraceState) -> str:
     parcel = state.get("parcel")
     liens = state.get("liens") or []
@@ -85,19 +100,20 @@ def _build_prompt(state: TraceState) -> str:
     tax = state.get("tax_status")
     zoning = state.get("zoning")
     flood = state.get("flood_zone")
+    failed = state.get("failed_lookups") or []
 
     sections = [
         f"Address: {state['raw_address']}",
         f"Parcel ID: {parcel.parcel_id if parcel else 'not found'}",
         f"Current owner (from parcel lookup): {parcel.owner_name if parcel else 'unknown'}",
-        f"Ownership history records: {len(ownership)}",
-        f"Liens found: {len(liens)}",
+        f"Ownership history records: {_count('ownership history', ownership, failed)}",
+        f"Liens found: {_count('liens', liens, failed)}",
     ]
     for lien in liens:
         sections.append(
             f"  - {lien.lien_type}: ${lien.amount or 'unknown'}, status={lien.status}, holder={lien.lienholder or 'unknown'}"
         )
-    sections.append(f"Encumbrances found: {len(encumbrances)}")
+    sections.append(f"Encumbrances found: {_count('encumbrances', encumbrances, failed)}")
     sections.append(
         f"Tax status: {'delinquent, $' + str(tax.balance_due) if tax and tax.is_delinquent else 'current' if tax else 'unavailable'}"
     )
@@ -235,7 +251,7 @@ async def synthesize_report(state: TraceState) -> dict:
             )
             return {"error": (
                 "Report generation is paused: this deployment's monthly model budget is spent. "
-                "The property data above was still gathered in full."
+                "The property data above was still gathered."
             )}
         _CAP.record(estimate)
         _persist_spend(_CAP)
@@ -259,4 +275,11 @@ async def synthesize_report(state: TraceState) -> dict:
         ownership_history_count=len(state.get("ownership_history") or []),
         **{k: v for k, v in args.items() if k in TraceReport.model_fields},
     )
+    failed = state.get("failed_lookups") or []
+    for name in failed:
+        report.data_gaps.append(f"{name} lookup failed")
+        for field in _BLANKED.get(name, ()):
+            setattr(report, field, None)
+    if failed and report.confidence == "full":
+        report.confidence = "partial"
     return {"report": report}

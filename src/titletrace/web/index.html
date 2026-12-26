@@ -364,18 +364,25 @@ function render(d) {
 
   const liens = d.liens || [], encs = d.encumbrances || [], owners = d.ownership_history || [];
   const fz = d.flood_zone, tax = d.tax_status, zoning = d.zoning;
+  const failed = new Set(d.failed_lookups || []);
+  const why = (name) => failed.has(name) ? "lookup failed" : null;
   const cell = (cls, label, big, sub) =>
     `<div class="cell ${cls}"><h3>${esc(label)}</h3><div class="big">${esc(big)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>`;
+
+  // a failed lookup also comes back empty, and green would call that a clean record
+  const tally = (name, label, n, cls, some, none) => failed.has(name)
+    ? cell("", label, "?", why(name))
+    : cell(n ? cls : "none", label, n, n ? some : none);
 
   out.push(step(
     "Five sources, in parallel",
     "Fanned out with LangGraph's Send API once the parcel resolved, then joined.",
     `<div class="fan">
-      ${cell(owners.length ? "" : "none", "Transfers", owners.length, owners.length ? "deeds on record" : "none found")}
-      ${cell(liens.length ? "has" : "none", "Liens", liens.length, liens.length ? "open claims" : "none recorded")}
-      ${cell(encs.length ? "has" : "none", "Encumbrances", encs.length, encs.length ? "easements, covenants" : "none recorded")}
-      ${cell("", "Zoning", zoning ? zoning.zoning_code : "n/a", zoning ? zoning.zoning_description : null)}
-      ${cell("flood", "Flood zone", fz ? fz.zone_designation : "n/a", fz ? fz.zone_description : null)}
+      ${tally("ownership history", "Transfers", owners.length, "", "deeds on record", "none found")}
+      ${tally("liens", "Liens", liens.length, "has", "open claims", "none recorded")}
+      ${tally("encumbrances", "Encumbrances", encs.length, "has", "easements, covenants", "none recorded")}
+      ${cell("", "Zoning", zoning ? zoning.zoning_code : "n/a", zoning ? zoning.zoning_description : why("zoning"))}
+      ${cell("flood", "Flood zone", fz ? fz.zone_designation : "n/a", fz ? fz.zone_description : why("flood zone"))}
     </div>`
   ));
 
@@ -391,13 +398,13 @@ function render(d) {
     ));
   }
 
-  if (tax) {
+  if (tax || failed.has("tax status")) {
     out.push(step(
       "Tax status",
       "Derived after the fan-in: from the city for Philadelphia, from the lien list everywhere else.",
       `<div class="panel">
-        <span class="verdict ${tax.is_delinquent ? "bad" : "good"}">${tax.is_delinquent ? "Delinquent" : "Current"}</span>
-        ${tax.balance_due != null ? `<span style="margin-left:12px;font-family:var(--mono)">${esc(money(tax.balance_due))} due</span>` : ""}
+        <span class="verdict ${!tax ? "" : tax.is_delinquent ? "bad" : "good"}">${!tax ? "Unknown, a lookup failed" : tax.is_delinquent ? "Delinquent" : "Current"}</span>
+        ${tax?.balance_due != null ? `<span style="margin-left:12px;font-family:var(--mono)">${esc(money(tax.balance_due))} due</span>` : ""}
       </div>`
     ));
   }
@@ -418,15 +425,17 @@ function render(d) {
   }
 
   const drilled = (d.lienholder_details || []).length > 0 || d.tax_claim_detail;
+  const stuck = ["liens", "tax status", "lienholder details", "tax claim detail"].some((n) => failed.has(n));
   out.push(step(
-    drilled ? "Drill-down ran" : "Drill-down skipped",
+    drilled ? "Drill-down ran" : stuck ? "Drill-down incomplete" : "Drill-down skipped",
     drilled
       ? "The conditional branch fires only when there is something to chase."
+      : stuck ? "A lookup this step needs failed, so there is nothing to show."
       : "Nothing encumbered, so the branch was not taken. That is the point of it being conditional.",
     drilled
       ? `<div class="panel">${facts([
-          ["Lienholders traced", (d.lienholder_details || []).length],
-          ["Tax claim detail", d.tax_claim_detail ? "retrieved" : null],
+          ["Lienholders traced", why("liens") ?? why("lienholder details") ?? (d.lienholder_details || []).length],
+          ["Tax claim detail", d.tax_claim_detail ? "retrieved" : why("tax claim detail")],
         ])}</div>`
       : "",
     !drilled

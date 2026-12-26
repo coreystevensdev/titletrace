@@ -7,6 +7,7 @@ presented as a live one is a claim about what the deployment can do.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -67,3 +68,17 @@ def test_the_demo_exposes_what_is_left_in_the_budget(client):
     assert "budget" in body
     assert body["budget"]["monthly_budget_usd"] > 0
     assert body["budget"]["monthly_spend_usd"] >= 0
+
+
+def test_a_failed_lien_lookup_is_not_shown_as_a_clean_record(client, monkeypatch):
+    async def down(*_):
+        raise httpx.ConnectError("vendor down")
+
+    monkeypatch.setattr("titletrace.graph.search_liens_attom", down)
+    address = next(a for a in RECORDED_ADDRESSES if "Philadelphia" not in a)
+    body = client.post("/api/demo/trace", json={"address": address}).json()
+
+    assert body["failed_lookups"] == ["liens", "tax status"]
+    assert body["tax_status"] is None
+    assert "Liens found: unavailable, the lookup failed" in body["prompt"]
+    assert "Tax status: unavailable" in body["prompt"]

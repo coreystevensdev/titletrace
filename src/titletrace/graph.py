@@ -74,7 +74,7 @@ async def _fetch_ownership(state: TraceState, client: httpx.AsyncClient) -> dict
             records = await fetch_ownership_attom(client, street, rest)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_ownership failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"ownership_history": []}
+        return {"ownership_history": [], "failed_lookups": ["ownership history"]}
     return {"ownership_history": records}
 
 
@@ -86,7 +86,7 @@ async def _search_liens(state: TraceState, client: httpx.AsyncClient) -> dict:
         liens = await search_liens_attom(client, parcel.parcel_id, state.get("state") or "PA")
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("search_liens failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"liens": []}
+        return {"liens": [], "failed_lookups": ["liens"]}
     return {"liens": liens}
 
 
@@ -98,7 +98,7 @@ async def _search_encumbrances(state: TraceState, client: httpx.AsyncClient) -> 
         enc = await search_encumbrances_attom(client, parcel.parcel_id, state.get("state") or "PA")
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("search_encumbrances failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"encumbrances": []}
+        return {"encumbrances": [], "failed_lookups": ["encumbrances"]}
     return {"encumbrances": enc}
 
 
@@ -111,7 +111,7 @@ async def _fetch_zoning(state: TraceState, client: httpx.AsyncClient) -> dict:
         result = await fetch_zoning_attom(client, street, rest)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_zoning failed for address %r: %s", street, exc)
-        return {"zoning": None}
+        return {"zoning": None, "failed_lookups": ["zoning"]}
     return {"zoning": result}
 
 
@@ -139,8 +139,10 @@ async def _determine_tax_status(state: TraceState, client: httpx.AsyncClient) ->
             status = await fetch_tax_status_opa(client, parcel.parcel_id)
         except (httpx.HTTPStatusError, httpx.RequestError) as exc:
             logger.warning("determine_tax_status (OPA) failed for parcel %s: %s", parcel.parcel_id, exc)
-            return {"tax_status": None}
+            return {"tax_status": None, "failed_lookups": ["tax status"]}
         return {"tax_status": status}
+    if "liens" in state.get("failed_lookups", []):
+        return {"tax_status": None, "failed_lookups": ["tax status"]}
     tax_liens = [lien for lien in state.get("liens", []) if _TAX_LIEN_TYPE_MARKER in lien.lien_type.lower()]
     if not tax_liens:
         return {"tax_status": TaxStatus(is_delinquent=False, source="ATTOM (derived from lien records)")}
@@ -163,7 +165,7 @@ async def _fetch_flood_zone(state: TraceState, client: httpx.AsyncClient) -> dic
         result = await fetch_flood_zone(client, parcel.latitude, parcel.longitude)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_flood_zone failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"flood_zone": None}
+        return {"flood_zone": None, "failed_lookups": ["flood zone"]}
     return {"flood_zone": result}
 
 
@@ -200,7 +202,7 @@ async def _fetch_lienholder_detail(state: TraceState, client: httpx.AsyncClient)
         )
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_lienholder_detail failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"lienholder_details": []}
+        return {"lienholder_details": [], "failed_lookups": ["lienholder details"]}
     return {"lienholder_details": details}
 
 
@@ -214,7 +216,7 @@ async def _fetch_tax_claim_detail(state: TraceState, client: httpx.AsyncClient) 
         )
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_tax_claim_detail failed for parcel %s: %s", parcel.parcel_id, exc)
-        return {"tax_claim_detail": None}
+        return {"tax_claim_detail": None, "failed_lookups": ["tax claim detail"]}
     return {"tax_claim_detail": detail}
 
 

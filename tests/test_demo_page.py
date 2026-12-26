@@ -45,7 +45,7 @@ def test_every_field_the_page_reads_is_in_the_response(client):
     for key in ("mode", "mode_reason", "budget", "duration_ms", "parcel",
                 "ownership_history", "liens", "encumbrances", "zoning",
                 "tax_status", "flood_zone", "lienholder_details",
-                "tax_claim_detail", "prompt", "error"):
+                "tax_claim_detail", "failed_lookups", "prompt", "error"):
         assert key in data, f"response lost {key}, which the page reads"
         assert key in page, f"page stopped reading {key}"
 

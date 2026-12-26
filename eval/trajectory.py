@@ -47,7 +47,7 @@ import httpx
 
 from titletrace import demo
 from titletrace.graph import build_graph
-from titletrace.state import TraceState
+from titletrace.state import TraceState, blank_state
 
 FAN_OUT = {
     "fetch_ownership",
@@ -62,12 +62,6 @@ DECLARED = {"parse_address", "fetch_parcel", "determine_tax_status",
 
 _OPA_HOST = "data.phila.gov"
 _ATTOM_HOST = "api.gateway.attomdata.com"
-
-
-def _blank(address: str) -> dict[str, Any]:
-    state = {key: None for key in TraceState.__annotations__}
-    state["raw_address"] = address
-    return state
 
 
 async def _stub_synthesis(state: TraceState) -> dict[str, Any]:
@@ -92,7 +86,7 @@ async def _run_one(address: str) -> dict[str, Any]:
     async with httpx.AsyncClient(transport=_logging_transport(calls)) as client:
         graph = build_graph(client, synthesize=_stub_synthesis)
         final: dict[str, Any] = {}
-        async for update in graph.astream(_blank(address), stream_mode="updates"):
+        async for update in graph.astream(blank_state(address), stream_mode="updates"):
             for node, delta in update.items():
                 path.append(node)
                 if isinstance(delta, dict):
