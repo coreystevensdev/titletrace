@@ -8,6 +8,9 @@ accumulated graph state.
 
 from __future__ import annotations
 
+import operator
+from typing import Annotated
+
 from typing_extensions import TypedDict
 
 from pydantic import BaseModel, Field
@@ -132,6 +135,8 @@ class TraceState(TypedDict):
     flood_zone: FloodZoneResult | None
     lienholder_details: list[LienholderDetail]
     tax_claim_detail: TaxClaimDetail | None
+    # lookups that errored, so an empty list is never read as a clean record
+    failed_lookups: Annotated[list[str], operator.add]
     report: TraceReport | None
     error: str | None
 
@@ -157,6 +162,7 @@ def blank_state(address: str) -> TraceState:
         "flood_zone": None,
         "lienholder_details": [],
         "tax_claim_detail": None,
+        "failed_lookups": [],
         "report": None,
         "error": None,
     }

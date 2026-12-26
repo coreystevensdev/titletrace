@@ -109,3 +109,22 @@ async def test_an_unreadable_ledger_does_not_grant_a_fresh_budget(monkeypatch, t
     node._restore_spend(cap)
 
     assert cap.monthly_spend >= 0.10, "an unreadable ledger should read as spent, not as zero"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lookup_reaches_the_report_even_if_the_model_leaves_it_out(monkeypatch):
+    """The prompt asks for every gap. This is what holds when it isn't followed."""
+    class Overconfident(_Resp):
+        class _Block:
+            type = "tool_use"
+            input = {"confidence": "full", "data_gaps": ["no zoning record"]}
+
+        content = [_Block()]
+
+    async def call(prompt):
+        return Overconfident()
+
+    monkeypatch.setattr(node, "_call_model", call)
+    report = (await node.synthesize_report({**_state(), "failed_lookups": ["liens"]}))["report"]
+    assert report.data_gaps == ["no zoning record", "liens lookup failed"]
+    assert report.confidence == "partial"

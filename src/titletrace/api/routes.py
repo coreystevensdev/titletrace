@@ -276,6 +276,7 @@ async def demo_trace(req: TraceRequest, request: Request):
         "tax_claim_detail": (
             result["tax_claim_detail"].model_dump() if result.get("tax_claim_detail") else None
         ),
+        "failed_lookups": result.get("failed_lookups") or [],
         "report": report.model_dump() if report else None,
         # Shown in place of a synthesized report when there is no key. Real
         # assembly on real state, rather than a sentence describing one.
