@@ -240,7 +240,7 @@ async def test_fetch_zoning_degrades_on_500():
         respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
+    assert result == {"zoning": None, "failed_lookups": ["property class"]}
 
 
 @pytest.mark.asyncio
@@ -250,7 +250,7 @@ async def test_fetch_zoning_degrades_on_network_error():
         respx.get(PARCEL_DETAIL_URL).mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
+    assert result == {"zoning": None, "failed_lookups": ["property class"]}
 
 
 @pytest.mark.asyncio

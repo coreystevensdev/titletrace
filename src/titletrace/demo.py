@@ -95,12 +95,12 @@ _SAMPLES: list[tuple[str, str, object, dict]] = [
          "total_consideration": 2875000, "document_type": "DEED"},
     ]}),
 
-    # Zoning goes to ATTOM by street address even for Philadelphia, so the OPA
-    # parcel above cannot answer it.
+    # The property class comes from ATTOM by street address even for
+    # Philadelphia, so the OPA parcel above cannot answer it.
     (_ATTOM, "/propertyapi/v1.0.0/property/detail",
      _at(_PHILADELPHIA),
      _attom_property("882026000", "1201 Chestnut St", "Philadelphia", "PA", "19107",
-                     "CHESTNUT PARTNERS LP", "4200", "1923", "CMX-5",
+                     "CHESTNUT PARTNERS LP", "4200", "1923", "Office Building",
                      39.950430, -75.161270, prop_class="Commercial")),
 
     # Liens come from ATTOM even for Philadelphia parcels, because OPA does not

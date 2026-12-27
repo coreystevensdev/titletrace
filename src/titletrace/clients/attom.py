@@ -2,7 +2,7 @@
 
 ATTOM is the primary data spine for non-Philadelphia PA counties and all NJ
 properties. It provides parcel details, deed history, lien data, encumbrances,
-and zoning. Requires an ATTOM_API_KEY from https://api.attomdata.com.
+and the property class. Requires an ATTOM_API_KEY from https://api.attomdata.com.
 
 Free tier limits: 200 API calls/month. All calls include exponential backoff
 on 429 to stay within rate limits.
@@ -178,7 +178,7 @@ async def fetch_zoning_attom(
     address1: str,
     address2: str,
 ) -> ZoningResult | None:
-    """Fetch zoning classification from ATTOM."""
+    """ATTOM's property class, which is not a zoning code."""
     props = await _properties(client, "/property/detail", {"address1": address1, "address2": address2})
     if not props:
         return None

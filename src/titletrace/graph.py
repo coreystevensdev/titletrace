@@ -103,15 +103,14 @@ async def _search_encumbrances(state: TraceState, client: httpx.AsyncClient) -> 
 
 
 async def _fetch_zoning(state: TraceState, client: httpx.AsyncClient) -> dict:
-    # ATTOM is the zoning source for both Philadelphia and non-Philadelphia properties.
-    # OPA does not expose a zoning classification endpoint.
+    # ATTOM's property class, for Philadelphia addresses too
     street = state["raw_address"].split(",", 1)[0].strip()
     rest = state["raw_address"].split(",", 1)[1].strip() if "," in state["raw_address"] else ""
     try:
         result = await fetch_zoning_attom(client, street, rest)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_zoning failed for address %r: %s", street, exc)
-        return {"zoning": None, "failed_lookups": ["zoning"]}
+        return {"zoning": None, "failed_lookups": ["property class"]}
     return {"zoning": result}
 
 

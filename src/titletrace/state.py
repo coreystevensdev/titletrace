@@ -56,6 +56,7 @@ class EncumbranceResult(BaseModel):
 
 
 class ZoningResult(BaseModel):
+    # ATTOM's property class. The zoning names stay because the API already returns them.
     zoning_code: str
     zoning_description: str | None = None
     permit_count: int | None = None

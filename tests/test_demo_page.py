@@ -147,6 +147,25 @@ def test_the_report_reaches_the_page_as_text(client):
 
 
 @needs_node
+@pytest.mark.parametrize("change, shown", [
+    ({}, "Office Building"),
+    ({"zoning": None, "failed_lookups": ["property class"]}, "lookup failed"),
+])
+def test_the_property_class_is_not_called_zoning(client, change, shown):
+    """ATTOM answers with the kind of building. Zoning is what the city lets you
+    build there, and nothing here looks that up."""
+    from titletrace.demo import SAMPLE_ADDRESSES
+
+    reply = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]}).json()
+    trace = _shown_for(reply | change)["trace"]
+
+    assert "Property class" in trace
+    assert shown in trace
+    assert "zoning" not in trace.lower()
+    assert "zoning" not in client.get("/").text.split("<script>")[0].lower()
+
+
+@needs_node
 def test_an_address_with_no_parcel_shows_only_the_message(client):
     shown = _shown_for(client.post("/api/demo/trace", json={"address": "1 Nowhere Ln, Scranton, PA"}).json())
 
