@@ -110,6 +110,23 @@ async def test_attom_500_is_upstream_error(client):
 
 
 @pytest.mark.asyncio
+async def test_attom_429_is_a_limit_not_a_bad_address(client, monkeypatch):
+    """The free tier stops at 200 calls a month. This told people to check an
+    address there was nothing wrong with."""
+    async def no_wait(_):
+        pass
+
+    monkeypatch.setattr("titletrace.clients._base.asyncio.sleep", no_wait)
+    with respx.mock:
+        respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(429, json={}))
+        result = await fetch_parcel(_state("100 Broad St, Trenton, NJ 08608"), client)
+
+    assert "parcel" not in result
+    assert "Parcel not found" not in result["error"]
+    assert "request limit" in result["error"]
+
+
+@pytest.mark.asyncio
 async def test_attom_404_still_reads_as_not_found(client):
     with respx.mock:
         respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(404, json={}))
