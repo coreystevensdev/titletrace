@@ -47,10 +47,13 @@ def as_int(value: object) -> int | None:
 
 def _without_nulls(value):
     """Drop null fields, so one reads like a field that was never sent. The clients
-    use .get(key, default), and that hands a null straight back."""
+    use .get(key, default), and that hands a null straight back. A null where a
+    whole record should be is refused, since a dropped record reads as none on file."""
     if isinstance(value, dict):
         return {k: _without_nulls(v) for k, v in value.items() if v is not None}
     if isinstance(value, list):
+        if None in value:
+            raise ValueError("a null in place of a record")
         return [_without_nulls(v) for v in value]
     return value
 
@@ -84,7 +87,7 @@ async def get_json(
             try:
                 return _without_nulls(resp.json())
             except ValueError as exc:
-                raise httpx.DecodingError(f"not JSON from {url}", request=resp.request) from exc
+                raise httpx.DecodingError(f"unreadable reply from {url}: {exc}", request=resp.request) from exc
         except httpx.TimeoutException as exc:
             last_exc = exc
             if attempt < _MAX_RETRIES:

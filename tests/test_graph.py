@@ -208,6 +208,21 @@ async def test_search_liens_degrades_on_network_error():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    {"property": [None]},
+    {"property": [{"liens": [None]}]},
+])
+async def test_a_null_in_place_of_a_record_is_a_failed_lookup(reply):
+    """It ended the trace. Dropping it instead would report a clean record."""
+    state = {"state": "NJ", "parcel": _parcel()}
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json=reply))
+        async with httpx.AsyncClient() as client:
+            result = await _search_liens(state, client)
+    assert result == {"liens": [], "failed_lookups": ["liens"]}
+
+
+@pytest.mark.asyncio
 async def test_search_encumbrances_degrades_on_500():
     state = {"state": "NJ", "parcel": _parcel()}
     with respx.mock:
