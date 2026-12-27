@@ -8,6 +8,8 @@ it refuses.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from titletrace.nodes import synthesize_report as node
@@ -311,3 +313,21 @@ async def test_call_model_forces_the_report_tool(monkeypatch):
     assert sent["tools"] == [node._REPORT_TOOL]
     assert sent["model"] == "claude-test"
     assert sent["max_tokens"] == node._MAX_OUTPUT_TOKENS
+
+
+@pytest.mark.asyncio
+async def test_a_blank_model_setting_means_the_default(monkeypatch):
+    """Compose passes on a setting nobody filled in as an empty string."""
+    asked = []
+
+    async def create(**kwargs):
+        asked.append(kwargs["model"])
+
+    monkeypatch.setattr(node, "_get_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=create)))
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+    await node._call_model("prompt text")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "")
+    await node._call_model("prompt text")
+
+    assert asked[0]
+    assert asked[1] == asked[0]

@@ -223,7 +223,7 @@ def _estimate(prompt: str) -> float:
 async def _call_model(prompt: str):
     client = _get_client()
     return await client.messages.create(
-        model=os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
+        model=os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-4-6",
         max_tokens=_MAX_OUTPUT_TOKENS,
         tools=[_REPORT_TOOL],
         tool_choice={"type": "tool", "name": "submit_report"},
