@@ -251,7 +251,7 @@ async def synthesize_report(state: TraceState) -> dict:
             )
             return {"error": (
                 "Report generation is paused: this deployment's monthly model budget is spent. "
-                "The property data above was still gathered."
+                "The property data was still gathered."
             )}
         _CAP.record(estimate)
         _persist_spend(_CAP)

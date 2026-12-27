@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from titletrace.api import rate_limit
-from titletrace.demo import RECORDED_ADDRESSES
+from titletrace.demo import SAMPLE_ADDRESSES
 
 
 class Headers(dict):
@@ -116,7 +116,7 @@ def test_retry_after_is_positive_when_refused(monkeypatch):
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     from titletrace.api import routes
-    from titletrace.demo import recorded_transport
+    from titletrace.demo import sample_transport
 
     monkeypatch.setenv("ATTOM_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
@@ -126,7 +126,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "_quota_unwritable", False)
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 100)
     monkeypatch.setattr(routes, "get_http_client",
-                        lambda: httpx.AsyncClient(transport=recorded_transport()))
+                        lambda: httpx.AsyncClient(transport=sample_transport()))
 
     async def no_synthesis(state):
         return {}
@@ -140,7 +140,7 @@ def client(monkeypatch, tmp_path):
 
 def test_the_real_route_returns_429_with_retry_after(client, monkeypatch):
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 2)
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
     head = {"X-Forwarded-For": "5.6.7.8"}
 
     codes = [client.post("/api/trace", json=body, headers=head).status_code for _ in range(3)]
@@ -155,7 +155,7 @@ def test_a_spoofed_forwarded_header_does_not_buy_a_fresh_bucket(client, monkeypa
     """Both requests look different to a first-entry reader and identical to this
     one, because the entry the proxy appended is the same in both."""
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
 
     first = client.post("/api/trace", json=body,
                         headers={"X-Forwarded-For": "1.1.1.1, 5.6.7.8"})
@@ -170,7 +170,7 @@ def test_a_throttled_request_does_not_spend_a_live_trace(client, monkeypatch):
     from titletrace.api import routes
 
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
     head = {"X-Forwarded-For": "5.6.7.8"}
 
     client.post("/api/trace", json=body, headers=head)
@@ -186,30 +186,31 @@ def test_an_invalid_address_costs_no_slot(client, monkeypatch):
 
     assert client.post("/api/trace", json={"address": "  "}, headers=head).status_code == 422
 
-    assert client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]},
+    assert client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]},
                        headers=head).status_code == 200
 
 
-def test_the_demo_route_falls_back_to_recorded_rather_than_refusing(client, monkeypatch):
-    """It already has a recorded mode and a field for saying why, so a throttled
+def test_the_demo_route_falls_back_to_the_sample_rather_than_refusing(client, monkeypatch):
+    """It already has sample data and a field for saying why, so a throttled
     visitor gets a working page instead of an error."""
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
     head = {"X-Forwarded-For": "5.6.7.8"}
 
     first = client.post("/api/demo/trace", json=body, headers=head).json()
     second = client.post("/api/demo/trace", json=body, headers=head).json()
 
     assert first["mode"] == "live", first["mode_reason"]
-    assert second["mode"] == "recorded"
+    assert second["mode"] == "sample"
     assert "hour" in second["mode_reason"]
+    assert "made up" in second["mode_reason"]
 
 
 def test_a_throttled_demo_request_spends_no_live_trace(client, monkeypatch):
     from titletrace.api import routes
 
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 1)
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
     head = {"X-Forwarded-For": "5.6.7.8"}
 
     client.post("/api/demo/trace", json=body, headers=head)
@@ -469,7 +470,7 @@ def test_a_request_the_ledger_refuses_costs_no_throttle_slot(client, monkeypatch
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR", 2)
     rate_limit.reset_for_tests()
     head = {"X-Forwarded-For": "5.6.7.8"}
-    body = {"address": RECORDED_ADDRESSES[0]}
+    body = {"address": SAMPLE_ADDRESSES[0]}
 
     codes = [client.post("/api/trace", json=body, headers=head).status_code for _ in range(3)]
 

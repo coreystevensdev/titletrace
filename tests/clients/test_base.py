@@ -80,6 +80,20 @@ async def test_a_retryable_status_is_retried_and_then_succeeds(no_backoff, statu
 
 
 @pytest.mark.asyncio
+async def test_a_null_reads_as_missing_and_a_zero_does_not():
+    import httpx
+    import respx
+
+    from titletrace.clients._base import get_json
+
+    reply = {"owner": None, "sales": [{"saleAmt": 0, "transType": None}]}
+    async with httpx.AsyncClient() as client:
+        with respx.mock:
+            respx.get("https://vendor.test/x").mock(return_value=httpx.Response(200, json=reply))
+            assert await get_json(client, "https://vendor.test/x") == {"sales": [{"saleAmt": 0}]}
+
+
+@pytest.mark.asyncio
 async def test_retries_are_bounded_and_the_last_failure_is_raised(no_backoff):
     import httpx
     import respx

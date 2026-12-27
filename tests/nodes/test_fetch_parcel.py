@@ -3,6 +3,7 @@ import pytest
 import respx
 
 from titletrace.clients.attom import _ATTOM_BASE
+from titletrace.clients.opa import _PARCEL_ENDPOINT
 from titletrace.nodes.fetch_parcel import fetch_parcel
 
 PARCEL_DETAIL_URL = f"{_ATTOM_BASE}/property/detail"
@@ -150,3 +151,21 @@ async def test_fetch_parcel_short_circuits_after_a_parse_failure():
             assert await fetch_parcel(state, client) == {}
 
     assert route.call_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("city,asks_philadelphia", [
+    ("Philadelphia", True),
+    ("South Philadelphia", True),
+    ("New Philadelphia", False),
+])
+async def test_only_philadelphia_itself_is_looked_up_in_philadelphia(client, city, asks_philadelphia):
+    """New Philadelphia is a borough in Schuylkill County. The city lookup takes a
+    street and no town, so it could answer with a Philadelphia house."""
+    state = _state(f"12 Kimber St, {city}, PA 17959") | {"state": "PA", "city": city}
+    with respx.mock(assert_all_called=False) as vendors:
+        opa = vendors.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=[]))
+        vendors.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(200, json={"property": []}))
+        await fetch_parcel(state, client)
+
+    assert opa.called is asks_philadelphia

@@ -79,6 +79,39 @@ async def test_fetch_flood_zone_with_subtype(client):
     assert "A" in result.zone_designation
 
 
+_CENTER_CITY_ZONE = {"FLD_ZONE": "X", "ZONE_SUBTY": "AREA OF MINIMAL FLOOD HAZARD", "DFIRM_ID": "420757"}
+_DELAWARE_COUNTY_PANEL = {"FIRM_PAN": "42045C0150F", "EFF_DATE": 1258502400000, "DFIRM_ID": "42045C"}
+_PHILADELPHIA_PANEL = {"FIRM_PAN": "4207570183G", "EFF_DATE": 1168992000000, "DFIRM_ID": "420757"}
+
+
+async def _panel_for(client, panels):
+    def layer(*rows):
+        return httpx.Response(200, json={"features": [{"attributes": row} for row in rows]})
+
+    with respx.mock:
+        zones = respx.get(_FEMA_BASE).mock(return_value=layer(_CENTER_CITY_ZONE))
+        sheets = respx.get(_PANEL_BASE).mock(return_value=layer(*panels))
+        result = await fetch_flood_zone(client, lat=39.95043, lon=-75.16127)
+    for call in (zones.calls.last, sheets.calls.last):
+        assert "DFIRM_ID" in call.request.url.params["outFields"]
+    return result.firm_panel
+
+
+@pytest.mark.asyncio
+async def test_the_panel_belongs_to_the_same_study_as_the_zone(client):
+    """FEMA's own answer for Center City Philadelphia on 2026-12-26. Sheets from
+    neighbouring counties overlap the point, and the first one back was Delaware
+    County's."""
+    panel = await _panel_for(client, [_DELAWARE_COUNTY_PANEL, _PHILADELPHIA_PANEL])
+
+    assert panel == "4207570183G"
+
+
+@pytest.mark.asyncio
+async def test_a_neighbouring_county_panel_is_not_reported_as_this_one(client):
+    assert await _panel_for(client, [_DELAWARE_COUNTY_PANEL]) is None
+
+
 def test_an_unrecognised_zone_points_at_the_firm_panel():
     from titletrace.clients.fema import _zone_description
 
@@ -92,7 +125,7 @@ def test_an_esri_date_already_a_string_passes_through():
     from titletrace.clients.fema import _esri_date
 
     # ArcGIS returns EFF_DATE as epoch milliseconds from the live service and
-    # as an ISO string from the recorded fixtures. Dividing a string by 1000
+    # as an ISO string from older test fixtures. Dividing a string by 1000
     # raises, and the nodes above catch httpx errors, not TypeError.
     assert _esri_date("2015-01-01") == "2015-01-01"
     assert _esri_date(None) is None

@@ -60,8 +60,8 @@ jobs:
 
 
       - name: Trajectory eval
-        # Needs no API keys and costs nothing, because it replays the recorded
-        # transport, so unlike eval/eval.py it can gate every commit. Exits 1
+        # Needs no API keys and costs nothing, because it runs on the sample
+        # data, so unlike eval/eval.py it can gate every commit. Exits 1
         # if any of the three addresses takes a path the data does not justify.
         run: uv run --frozen python -m eval.trajectory
 

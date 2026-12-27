@@ -52,7 +52,7 @@ def _lien(lien_type: str, amount: float | None = None) -> LienResult:
 async def test_fetch_flood_zone_resolves_when_coordinates_present():
     fema_payload = {
         "features": [{"attributes": {
-            "FLD_ZONE": "AE", "ZONE_SUBTY": "", "FIRM_PANEL": "34021C0123D", "EFF_DATE": "2015-01-01",
+            "FLD_ZONE": "AE", "ZONE_SUBTY": "", "FIRM_PAN": "34021C0123D", "EFF_DATE": "2015-01-01",
         }}]
     }
     state = {"parcel": _parcel(latitude=40.2216, longitude=-74.7623)}

@@ -6,7 +6,11 @@ these pin the contract between the two rather than just asserting a 200.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,10 +41,10 @@ def test_the_page_posts_to_the_route_that_exists(client):
 
 def test_every_field_the_page_reads_is_in_the_response(client):
     """A rename on either side would empty a panel with nothing failing."""
-    from titletrace.demo import RECORDED_ADDRESSES
+    from titletrace.demo import SAMPLE_ADDRESSES
 
     page = client.get("/").text
-    data = client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[2]}).json()
+    data = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[2]}).json()
 
     for key in ("mode", "mode_reason", "budget", "duration_ms", "parcel",
                 "ownership_history", "liens", "encumbrances", "zoning",
@@ -58,16 +62,16 @@ def test_every_field_the_page_reads_is_in_the_response(client):
         assert key in page
 
 
-def test_the_addresses_offered_are_the_ones_recorded(client):
-    """Offering an address with no recording is a button that fails."""
-    from titletrace.demo import RECORDED_ADDRESSES
+def test_the_addresses_offered_are_the_ones_in_the_sample(client):
+    """Offering an address the sample does not have is a button that fails."""
+    from titletrace.demo import SAMPLE_ADDRESSES
 
     page = client.get("/").text
     offered = re.findall(r'data-a="([^"]+)"', page)
 
     assert offered, "no quick-pick addresses on the page"
     for address in offered:
-        assert address in RECORDED_ADDRESSES, f"{address!r} is offered but not recorded"
+        assert address in SAMPLE_ADDRESSES, f"{address!r} is offered but not in the sample"
 
 
 def test_the_page_names_no_colour_the_token_set_does_not(client):
@@ -77,3 +81,50 @@ def test_the_page_names_no_colour_the_token_set_does_not(client):
     body = page.split("</style>", 1)[1] if "</style>" in page else page
 
     assert not re.search(r"#[0-9A-Fa-f]{6}\b", body), "a literal colour escaped into the markup"
+
+
+def _shown_for(reply: dict) -> dict:
+    """What a visitor sees when the trace answers with `reply`, by running the
+    page's own script in Node."""
+    done = subprocess.run(
+        ["node", Path(__file__).with_name("page_script.js"), json.dumps(reply)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+
+
+@needs_node
+def test_the_page_labels_the_sample_as_made_up(client):
+    from titletrace.demo import SAMPLE_ADDRESSES
+
+    shown = _shown_for(client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]}).json())
+
+    assert shown["badge"] == "sample"
+    assert "made up" in shown["why"]
+    assert "CHESTNUT PARTNERS LP" in shown["trace"]
+    assert shown["message"] is None
+
+
+@needs_node
+def test_a_paused_report_still_shows_what_the_lookups_found(client):
+    """The message says the property data was still gathered. The page stopped at
+    the message and showed none of it."""
+    from titletrace.demo import SAMPLE_ADDRESSES
+
+    reply = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[2]}).json()
+    shown = _shown_for(reply | {"error": "Report generation is paused.", "prompt": None})
+
+    assert shown["message"] == "Report generation is paused."
+    assert "HOLLAND, BRIDGET T" in shown["trace"]
+
+
+@needs_node
+def test_an_address_with_no_parcel_shows_only_the_message(client):
+    shown = _shown_for(client.post("/api/demo/trace", json={"address": "1 Nowhere Ln, Scranton, PA"}).json())
+
+    assert shown["message"].startswith("No sample data for")
+    assert shown["trace"] == ""

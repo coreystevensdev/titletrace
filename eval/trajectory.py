@@ -17,7 +17,7 @@ observation comes from the node trace, and `_route_after_fanin` is what has to
 agree with both. Hardcoding "Philadelphia runs both" would still pass with the
 routing predicate inverted.
 
-Vendor routing is read off the wire rather than from the state. The recorded
+Vendor routing is read off the wire rather than from the state. The sample
 transport logs every (host, path) the trace requested, so "Philadelphia goes
 through OPA and everywhere else through ATTOM" is checked against the hosts
 actually dialled, which is the tool-calling half of the same question.
@@ -25,7 +25,7 @@ actually dialled, which is the tool-calling half of the same question.
 What this does NOT measure: wall-clock parallelism. The five fan-out nodes are
 asserted to run between `fetch_parcel` and the fan-in, and the fan-in to run
 once after all five, which is the graph contract. Whether they overlapped in
-time is not observable here, because the recorded transport answers in
+time is not observable here, because the sample transport answers in
 microseconds and there is nothing to overlap.
 
 Usage:
@@ -71,7 +71,7 @@ async def _stub_synthesis(state: TraceState) -> dict[str, Any]:
 
 
 def _logging_transport(log: list[tuple[str, str]]) -> httpx.MockTransport:
-    """The recorded transport, with every request recorded as (host, path)."""
+    """The sample transport, with every request logged as (host, path)."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         log.append((request.url.host, request.url.path))
@@ -158,7 +158,7 @@ async def main() -> int:
     ap.add_argument("--out", default=str(Path(__file__).parent / "trajectory.json"))
     args = ap.parse_args()
 
-    results = [_score(await _run_one(a)) for a in demo.RECORDED_ADDRESSES]
+    results = [_score(await _run_one(a)) for a in demo.SAMPLE_ADDRESSES]
 
     names = sorted(results[0]["checks"]) if results else []
     width = max((len(n) for n in names), default=0)
