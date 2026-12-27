@@ -207,6 +207,8 @@ async def fetch_lienholder_details_attom(
     details: list[LienholderDetail] = []
     for item in props:
         for lien in item.get("liens", []):
+            if lien.get("lienType", "").lower() == _ENCUMBRANCE_LIEN_TYPE:
+                continue
             details.append(
                 LienholderDetail(
                     lien_type=lien.get("lienType", "unknown"),

@@ -9,16 +9,16 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from titletrace.demo import RECORDED_ADDRESSES
+from titletrace.demo import SAMPLE_ADDRESSES
 
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     """Live mode here means "took the live branch", not "reached ATTOM". The
     branch is what the quota gates, so the transport underneath it is given
-    the recordings and the model call is stubbed."""
+    the sample data and the model call is stubbed."""
     from titletrace.api import routes
-    from titletrace.demo import recorded_transport
+    from titletrace.demo import sample_transport
 
     import httpx
 
@@ -31,7 +31,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, "_counted_month", "")
     monkeypatch.setattr(routes, "_quota_unwritable", False)
     monkeypatch.setattr(routes, "get_http_client",
-                        lambda: httpx.AsyncClient(transport=recorded_transport()))
+                        lambda: httpx.AsyncClient(transport=sample_transport()))
 
     async def no_synthesis(state):
         return {}
@@ -50,11 +50,11 @@ def test_live_mode_stops_once_the_monthly_trace_share_is_used(client, monkeypatc
 
     modes = []
     for _ in range(4):
-        body = client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]}).json()
+        body = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]}).json()
         modes.append(body["mode"])
 
     assert modes[:2] == ["live", "live"], modes
-    assert modes[2:] == ["recorded", "recorded"], modes
+    assert modes[2:] == ["sample", "sample"], modes
 
 
 def test_the_reason_names_the_quota_rather_than_the_keys(client, monkeypatch):
@@ -63,9 +63,9 @@ def test_the_reason_names_the_quota_rather_than_the_keys(client, monkeypatch):
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 0)
 
-    body = client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]}).json()
+    body = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]}).json()
 
-    assert body["mode"] == "recorded"
+    assert body["mode"] == "sample"
     assert "quota" in body["mode_reason"].lower() or "share" in body["mode_reason"].lower()
 
 
@@ -73,7 +73,7 @@ def test_the_quota_survives_a_restart(client, monkeypatch, tmp_path):
     from titletrace.api import routes
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
-    client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]})
+    client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]})
 
     assert routes._live_traces_used() == 1
 
@@ -92,11 +92,11 @@ def test_an_unwritable_ledger_stops_live_mode_rather_than_never_counting(client,
     monkeypatch.setattr(routes.Path, "write_text", no_writes, raising=False)
 
     modes = [
-        client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]}).json()["mode"]
+        client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]}).json()["mode"]
         for _ in range(4)
     ]
 
-    assert "recorded" in modes, f"live mode never stopped with an unwritable ledger: {modes}"
+    assert "sample" in modes, f"live mode never stopped with an unwritable ledger: {modes}"
 
 
 def test_the_in_process_count_is_a_floor_under_the_file(client, monkeypatch, tmp_path):
@@ -106,7 +106,7 @@ def test_the_in_process_count_is_a_floor_under_the_file(client, monkeypatch, tmp
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 50)
     for _ in range(3):
-        client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]})
+        client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]})
 
     # the file is wiped behind the process, as a stale container restart might
     routes._QUOTA_PATH.unlink(missing_ok=True)
@@ -124,7 +124,7 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     import httpx
 
     from titletrace.api import rate_limit, routes
-    from titletrace.demo import recorded_transport
+    from titletrace.demo import sample_transport
 
     monkeypatch.setenv("ATTOM_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
@@ -140,7 +140,7 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_GLOBAL", 1000)
     monkeypatch.setattr(rate_limit, "TRACES_PER_HOUR_NETWORK", 1000)
     monkeypatch.setattr(routes, "get_http_client",
-                        lambda: httpx.AsyncClient(transport=recorded_transport()))
+                        lambda: httpx.AsyncClient(transport=sample_transport()))
 
     async def no_synthesis(state):
         return {}
@@ -152,7 +152,7 @@ async def test_concurrent_traces_cannot_share_one_quota_slot(monkeypatch, tmp_pa
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
         await asyncio.gather(*(
-            c.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]})
+            c.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]})
             for _ in range(12)
         ))
 
@@ -170,7 +170,7 @@ def test_the_real_trace_route_consumes_the_same_ledger(client, monkeypatch):
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
     assert routes._live_traces_used() == 0
 
-    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+    client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]})
 
     assert routes._live_traces_used() == 1
 
@@ -180,20 +180,20 @@ def test_the_two_routes_draw_from_one_allowance(client, monkeypatch):
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 5)
 
-    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
-    client.post("/api/demo/trace", json={"address": RECORDED_ADDRESSES[0]})
+    client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]})
+    client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[0]})
 
     assert routes._live_traces_used() == 2
 
 
 def test_the_real_trace_route_refuses_once_the_share_is_used(client, monkeypatch):
-    """This route has no recorded mode, so an exhausted allowance is a refusal
+    """This route has no sample to fall back on, so an exhausted allowance is a refusal
     rather than a quietly degraded answer."""
     from titletrace.api import routes
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 0)
 
-    response = client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+    response = client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]})
 
     assert response.status_code == 503
     detail = response.json()["detail"].lower()
@@ -205,10 +205,10 @@ def test_a_refused_trace_is_not_counted_against_the_share(client, monkeypatch):
     from titletrace.api import routes
 
     monkeypatch.setattr(routes, "_LIVE_TRACES_PER_MONTH", 1)
-    client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]})
+    client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]})
     assert routes._live_traces_used() == 1
 
-    assert client.post("/api/trace", json={"address": RECORDED_ADDRESSES[0]}).status_code == 503
+    assert client.post("/api/trace", json={"address": SAMPLE_ADDRESSES[0]}).status_code == 503
 
     assert routes._live_traces_used() == 1
 
@@ -281,7 +281,7 @@ def test_live_is_off_once_the_model_budget_is_spent(monkeypatch, tmp_path):
     live, reason = routes._live_is_available()
 
     # The ATTOM quota and the model budget are separate ceilings and either one
-    # closing is enough to serve from recordings.
+    # closing is enough to fall back to the sample.
     assert live is False
     assert "model budget" in reason
 

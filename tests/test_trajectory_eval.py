@@ -11,7 +11,7 @@ import asyncio
 import pytest
 
 from eval.trajectory import DRILL_DOWN, FAN_OUT, _run_one, _score
-from titletrace.demo import RECORDED_ADDRESSES
+from titletrace.demo import SAMPLE_ADDRESSES
 from titletrace.state import TaxStatus
 
 GOOD_PATH = [
@@ -95,9 +95,9 @@ def test_scorer_accepts_philadelphia_through_opa():
     assert r["checks"]["vendor_routing"] is True
 
 
-@pytest.mark.parametrize("address", RECORDED_ADDRESSES)
-def test_every_recorded_address_takes_the_right_path(address):
-    """End to end against the recorded transport, no API keys, no cost."""
+@pytest.mark.parametrize("address", SAMPLE_ADDRESSES)
+def test_every_sample_address_takes_the_right_path(address):
+    """End to end against the sample transport, no API keys, no cost."""
     result = _score(asyncio.run(_run_one(address)))
     failed = [name for name, ok in result["checks"].items() if not ok]
     assert not failed, f"{address} failed: {failed}\npath: {result['path']}"

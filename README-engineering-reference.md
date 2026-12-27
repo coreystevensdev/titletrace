@@ -21,7 +21,7 @@ curl -X POST localhost:8000/api/trace \
 - LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
 - Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
 - Structured report generation via Claude tool calls, with explicit missing-data reporting.
-- Reported 229 tests using pytest and respx; see evaluation and limitations below.
+- Reported 259 tests using pytest and respx; see evaluation and limitations below.
 
 [Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
 
@@ -39,14 +39,14 @@ A LangGraph state machine runs the lookups concurrently. Philadelphia properties
 
 The page renders the graph as it ran rather than a summary of it. The parcel lookup has to finish first, because everything after it needs the coordinates and the city that lookup returns. The five sources then go out together. Further down the page, the drill-down panel reports which way the conditional went, in both directions: the trace above found two liens, so it reads `Drill-down ran`, and the lien-clear Haddonfield quick-pick reads `Drill-down skipped`. A branch that says it did not run is more use than a panel that quietly is not there.
 
-The badge under the form reads `recorded`, which means the vendor responses came from the sample payloads in `src/titletrace/demo.py` and not from a live call. Live mode also requires both keys, available quota, budget and rate-limit capacity. That distinction is the point of the badge, so a screenshot of it is not evidence the deployment can reach ATTOM.
+The badge under the form reads `sample`, which means the trace ran on the data in `src/titletrace/demo.py` and not on a live call. The sentence beside it says which parts of that data are made up. Live mode requires both keys, available quota, budget and rate-limit capacity. That distinction is the point of the badge, so a screenshot of it is not evidence the deployment can reach ATTOM.
 
 The last panel is the prompt, assembled from the state above it by the same function the live path uses, so what the page shows is what the model gets.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/api/trace` | The real trace, against the live vendors. Needs the vendor and model keys configured, and draws on the same monthly live-trace allowance as the demo route. Returns 429 with `Retry-After` past the per-IP hourly rate, and 503 with the reason when the monthly allowance is spent, since it has no recorded mode to fall back to. |
-| `POST` | `/api/demo/trace` | The same trace behind the public page. Live when the keys are set, the model budget holds and the caller is under the hourly rate, recorded otherwise, and the response names which mode produced it. Being throttled degrades it to recorded rather than refusing, so the page keeps working. |
+| `POST` | `/api/trace` | The real trace, against the live vendors. Needs the vendor and model keys configured, and draws on the same monthly live-trace allowance as the demo route. Returns 429 with `Retry-After` past the per-IP hourly rate, and 503 with the reason when the monthly allowance is spent, since it has no sample to fall back on. |
+| `POST` | `/api/demo/trace` | The same trace behind the public page. Live when the keys are set, the model budget holds and the caller is under the hourly rate, sample data otherwise, and the response names which mode produced it. Being throttled drops it to the sample rather than refusing, so the page keeps working. |
 | `GET` | `/health` | Liveness only. Touches no vendor, no database and no model. |
 | `GET` | `/` | The page above, served by the app rather than a CDN so page and route are deployed together. Kept out of the OpenAPI schema, so `/docs` lists the three JSON routes and not the HTML one. |
 
@@ -98,7 +98,7 @@ Claude is called only once, in `synthesize_report`, with a forced `submit_report
 
 ## Getting Started
 
-Live routes require `ANTHROPIC_API_KEY` and `ATTOM_API_KEY`. Recorded mode requires neither, so skip the first step below for sample data. The app only checks that both keys are set, so a placeholder turns live lookups on and they fail. Local development uses Python 3.12+ and uv 0.13.10+.
+Live routes require `ANTHROPIC_API_KEY` and `ATTOM_API_KEY`. The sample data requires neither, so skip the first step below to use it. The app only checks that both keys are set, so a placeholder turns live lookups on and they fail. Local development uses Python 3.12+ and uv 0.13.10+.
 
 ```bash
 cp .env.example .env
@@ -124,7 +124,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 ```
 
-All 229 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data -- none are written yet:
+All 259 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -152,7 +152,7 @@ Requires both API keys for non-error cases to score parcel_found_rate above 0%.
 uv run --frozen python -m eval.trajectory
 ```
 
-No API keys, no cost, so it runs in CI on every commit and fails the build. It replays the three recorded addresses and scores seven properties of the path rather than of the answer:
+No API keys, no cost, so it runs in CI on every commit and fails the build. It runs the three sample addresses and scores seven properties of the path rather than of the answer:
 
 | Check | What a failure means |
 |---|---|
@@ -176,11 +176,11 @@ A browsable page at `/`: type an address, or take one of the three quick-picks, 
 
 The live trace cannot sit on an open URL. The configured quota was designed around a 200-call monthly ATTOM allowance and the synthesis step spends money per request, so anyone holding the button down would exhaust both.
 
-`POST /api/demo/trace` runs live when both keys are configured and the model budget holds, and falls back to recorded vendor responses otherwise. The response names which mode produced it and why, because a recorded trace presented as a live one is a claim the deployment has not earned.
+`POST /api/demo/trace` runs live when both keys are configured and the model budget holds, and falls back to sample data otherwise. The response names which mode produced it and why, because the sample puts made-up owners and debts on street addresses.
 
-The recordings are injected at the transport layer with `httpx.MockTransport`, not by stubbing the clients. Retry and status classification, each client's parsing, the five-way fan-out, the fan-in and the conditional drill-down all run exactly as they would against the real vendors. The payloads are sample data, written by hand in each vendor's response format, so the owners, amounts and flood-map panels in them are made up. Every figure derived from them on the page is derived by the code that would derive it in production.
+The sample is injected at the transport layer with `httpx.MockTransport`, not by stubbing the clients. Retry and status classification, each client's parsing, the five-way fan-out, the fan-in and the conditional drill-down all run exactly as they would against the real vendors. The parcels, deeds, liens and tax balances were written by hand in each vendor's response format, so the owners and amounts in them are made up. The flood zones and map panels are FEMA's own answers for the three points, saved on December 26, 2026. Every figure derived from them on the page is derived by the code that would derive it in production.
 
-Three addresses are recorded, chosen to take different paths rather than to look impressive:
+The sample covers three addresses, chosen to take different paths rather than to look impressive:
 
 | Address | Route | What it exercises |
 | --- | --- | --- |
@@ -188,7 +188,7 @@ Three addresses are recorded, chosen to take different paths rather than to look
 | 45 Lafayette Ave, Haddonfield NJ | ATTOM | Clean title, so the drill-down branch is skipped |
 | 812 Morris Rd, Wayne PA | ATTOM | Two liens and an easement, delinquency derived from the lien list |
 
-Synthesis is the one step not recorded. It calls Claude, and a response written by hand here would read as model output. In recorded mode the demo returns the real assembled prompt instead, which is `_build_prompt` running on the real traced state.
+Synthesis is the one step left out. It calls Claude, and a response written by hand here would read as model output. On sample data the demo returns the real assembled prompt instead, which is `_build_prompt` running on the traced state.
 
 ### Budget
 
@@ -196,7 +196,7 @@ Spend is guarded by [rolling-cost-cap](https://pypi.org/project/rolling-cost-cap
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `TITLETRACE_MONTHLY_BUDGET_USD` | `5.00` | Monthly estimated-cost allowance; exhausted allowance normally switches admission to recorded mode. |
+| `TITLETRACE_MONTHLY_BUDGET_USD` | `5.00` | Monthly estimated-cost allowance; exhausted allowance normally switches the demo to sample data. |
 | `TITLETRACE_CALL_CEILING_USD` | `0.25` | Refuses any single call estimated above this. |
 | `TITLETRACE_LIVE_TRACES_PER_MONTH` | `30` | Limits live requests separately from estimated model spend. |
 | `TITLETRACE_SPEND_LEDGER` | `/tmp/titletrace-spend.json` | Where the month's spend is kept across restarts. |
@@ -216,12 +216,12 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 
 ## Known Limitations
 
-- Philadelphia's flood-zone coordinates come from OPA's `lat`/`lng` fields, and that field-name assumption has never been confirmed against a live response: `data.phila.gov` returned HTTP 403 to the development sandbox's IP while this was being built, and refused again on December 26, 2026. Non-Philadelphia coordinates come from ATTOM's `location.latitude`/`longitude` fields, which are documented and confirmed working.
-- Non-Philadelphia tax delinquency is inferred from a recorded ATTOM tax lien rather than a dedicated tax-status field, because this implementation does not query a dedicated tax-status endpoint. A lien can take time to reach ATTOM's `/alllien/detail` index after a county records it, so a property can be delinquent at the tax office before this lookup reflects it -- the same recording-lag gap `fetch_tax_claim_detail_attom` already documents for its own lien-detail lookup.
+- Live Philadelphia traces are incomplete. `data.phila.gov` returned HTTP 403 while this was being built and still refused every request on December 26, 2026. The parcel falls back to ATTOM, and ownership history and tax status land in `failed_lookups`. OPA's `lat`/`lng` field names have never been confirmed against a live response for the same reason. The city now serves these records through a SQL endpoint at `phl.carto.com`, which this client does not use yet. Non-Philadelphia coordinates come from ATTOM's `location.latitude`/`longitude` fields, which are documented and confirmed working.
+- Non-Philadelphia tax delinquency is inferred from a recorded ATTOM tax lien rather than a dedicated tax-status field, because this implementation does not query a dedicated tax-status endpoint. A lien can take time to reach ATTOM's `/alllien/detail` index after a county records it, so a property can be delinquent at the tax office before this lookup reflects it, the same recording-lag gap `fetch_tax_claim_detail_attom` already documents for its own lien-detail lookup.
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, leaves its slice of the state empty and adds its name to `failed_lookups`. That list keeps an empty result from reading as a clean record. The page shows the lookup as failed, tax status isn't derived from a lien list that never arrived, and the report gets the failure in `data_gaps`, nothing claimed for that lookup, and never `full` confidence, whatever the model wrote. ATTOM's "nothing on record" answer is a 400, so the client reads that one as empty and treats any other odd answer as a failure.
-- That covers failures the status code gives away. A 200 that carries an error still gets through: a FEMA error body comes back as no flood zone, and an ATTOM property with no `liens` key comes back as no liens, both with `failed_lookups` empty.
+- That covers failures the status code gives away, plus any OPA reply that is not a list of rows. A 200 that carries an error can still get through elsewhere: a FEMA error body comes back as no flood zone, and an ATTOM property with no `liens` key comes back as no liens, both with `failed_lookups` empty.
 - Three call sites hit ATTOM's `/alllien/detail` per trace: the shared lien fetch, `fetch_lienholder_details_attom`, and `fetch_tax_claim_detail_attom`. It was four until `_inflight_lien_fetches` keyed an `asyncio.Task` by `(apn, state)`, so `search_liens_attom` and `search_encumbrances_attom` now await one in-flight request instead of two. Collapsing the remaining three would need the drill-downs to read from the first fetch's result rather than re-querying for richer fields.
-- The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. The FEMA client needs no key, but a panel-layer failure drops the provenance while keeping the zone.
+- The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. Near a county line layer 3 returns the neighbouring counties' sheets too, in no useful order, so the panel shown is the one whose `DFIRM_ID` matches the zone's, and no match means no panel. The FEMA client needs no key, but a panel-layer failure drops the provenance while keeping the zone.
 - Neither trace route requires a credential. Rate limiting is three widening tiers, because one limit cannot do the job: `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5) per address, or per /64 for IPv6 since one customer is routinely handed a whole /64; `TITLETRACE_TRACES_PER_NETWORK_PER_HOUR` (default 10) per /24 or /48; and `TITLETRACE_TRACES_PER_HOUR` (default 20) across everyone. A limit keyed on an address cannot bound a caller who has more than one, so each tier prices the rotation the one below it allows. The network limit is deliberately lower than the global one, and that gap is the reservation: a caller flooding from a single network holds at most half the shared window, so they cannot starve everyone else of live mode, which one shared counter would have let them do. All three feed the monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), which is the separate monthly request cap persisted to disk. None of this stops a real botnet; it raises draining the month from one burst of 30 requests to hours. The throttles are in-process and per-worker, so a second Uvicorn worker doubles the effective rates, and the key set is capped at 4096 with shared overflow buckets past it, since a sweep reclaims only buckets that have gone stale. An IPv4-mapped IPv6 address is treated as the IPv4 it carries, since prefix grouping would otherwise file every mapped caller under `::/64`. The deprecated IPv4-compatible form (`::a.b.c.d`) still groups under `::/64`, which nothing emits and which over-throttles rather than under-throttles. Keys come from the last `X-Forwarded-For` entry, the one Caddy appends, because earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.
 - The original quota calculation assumes a 200-call monthly ATTOM allowance; verify current provider terms separately. A worst-case non-Philadelphia trace makes 6 ATTOM calls (parcel, ownership, one coalesced lien fetch, zoning, lienholder detail, tax-claim detail), because `_route_after_fanin` queues both drill-downs when liens exist and the parcel is delinquent. That is about 33 traces/month at that assumed allowance before retries or additional calls; actual provider limits may differ.
 - The parallel nodes write distinct state keys, with one exception. `failed_lookups` carries an `operator.add` reducer, so several lookups failing in the same step all land in the list. No other key has a reducer; do not assume simultaneous writes to one resolve by last-write-wins.

@@ -45,6 +45,16 @@ def as_int(value: object) -> int | None:
     return None if parsed is None else int(parsed)
 
 
+def _without_nulls(value):
+    """Drop null fields, so one reads like a field that was never sent. The clients
+    use .get(key, default), and that hands a null straight back."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value]
+    return value
+
+
 async def get_json(
     client: httpx.AsyncClient,
     url: str,
@@ -72,7 +82,7 @@ async def get_json(
                 continue
             resp.raise_for_status()
             try:
-                return resp.json()
+                return _without_nulls(resp.json())
             except ValueError as exc:
                 raise httpx.DecodingError(f"not JSON from {url}", request=resp.request) from exc
         except httpx.TimeoutException as exc:
