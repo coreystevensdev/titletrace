@@ -140,13 +140,13 @@ async def test_fetch_tax_status_opa_not_found(client):
 async def test_fetch_ownership_history_opa(client):
     payload = [
         {
-            "grantee_name": "JONES MARY",
+            "grantees": "JONES MARY",
             "display_date": "2022-03-15",
             "total_consideration": "350000",
             "document_type": "DEED",
         },
         {
-            "grantee_name": "SMITH JOHN",
+            "grantees": "SMITH JOHN",
             "display_date": "2005-07-01",
             "total_consideration": "210000",
             "document_type": "DEED",
@@ -209,3 +209,21 @@ async def test_an_unreadable_year_does_not_discard_the_balance(client):
     assert result.balance_due == 4500.75
     assert result.last_paid_year is None
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint,look_up", [
+    (_PARCEL_ENDPOINT, fetch_parcel_opa),
+    (_TAX_ENDPOINT, fetch_tax_status_opa),
+    (_TRANSFER_ENDPOINT, fetch_ownership_history_opa),
+])
+@respx.mock
+async def test_an_error_sent_with_a_200_is_a_failed_lookup(client, endpoint, look_up):
+    """The city answers with a list of rows. An object is an error report, and
+    reading it as a row raised a KeyError that ended the whole trace."""
+    respx.get(endpoint).mock(
+        return_value=httpx.Response(200, json={"error": True, "message": "Internal error"})
+    )
+
+    with pytest.raises(httpx.RequestError):
+        await look_up(client, "883309300")

@@ -42,8 +42,8 @@ async def fetch_parcel(state: TraceState, client: httpx.AsyncClient) -> dict:
     if is_philly:
         street, _ = _street_and_citystate(raw)
         # Wrapped, where it was not. OPA raising here used to be impossible in
-        # recorded mode because the recording matched every address, so the demo
-        # answered a Philadelphia question with whichever parcel was recorded.
+        # the demo because its sample matched every address, so it answered any
+        # Philadelphia question with the one parcel it had.
         # In live mode the same gap meant an OPA outage crashed the trace instead
         # of falling through to ATTOM. Either way the fallback below is what
         # should decide, so a miss becomes None rather than an exception.

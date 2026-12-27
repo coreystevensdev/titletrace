@@ -294,7 +294,7 @@ footer a { color: var(--accent); }
     <button type="submit" id="go">Trace title</button>
   </div>
   <div class="chips">
-    <span class="lbl">Try</span>
+    <span class="lbl">Try a sample</span>
     <button type="button" class="chip" data-a="1201 Chestnut St, Philadelphia, PA 19107">Philadelphia, delinquent</button>
     <button type="button" class="chip" data-a="45 Lafayette Ave, Haddonfield, NJ 08033">Haddonfield, clear</button>
     <button type="button" class="chip" data-a="812 Morris Rd, Wayne, PA 19087">Wayne, two liens</button>
@@ -302,7 +302,7 @@ footer a { color: var(--accent); }
 </form>
 
 <div class="mode" id="mode" hidden>
-  <span class="badge" id="modeBadge">recorded</span>
+  <span class="badge" id="modeBadge">sample</span>
   <span class="why" id="modeWhy"></span>
   <span class="meter" title="Model budget used this month">
     <span class="bar"><span class="fill" id="budgetFill"></span></span>
@@ -347,7 +347,7 @@ function step(title, note, body, skipped) {
 function render(d) {
   const out = [];
 
-  // Guaranteed non-null: the caller bails to a message on !d.parcel before here.
+  // Never null: run() only renders a reply that has a parcel.
   const p = d.parcel;
   out.push(step(
     "Parcel",
@@ -482,9 +482,8 @@ async function run(address) {
     if (d.error || !d.parcel) {
       $("msg").textContent = d.error || "No parcel found for that address.";
       $("msg").classList.remove("hidden");
-      return;
     }
-    render(d);
+    if (d.parcel) render(d);
   } catch (e) {
     $("msg").textContent = "The trace could not be reached. The service may be restarting.";
     $("msg").classList.remove("hidden");

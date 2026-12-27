@@ -338,7 +338,10 @@ async def test_lienholder_details_walks_past_a_property_with_no_liens():
     payload = {
         "property": [
             {"liens": []},
-            {"liens": [{"lienType": "mortgage", "lienHolderName": "First Bank"}]},
+            {"liens": [
+                {"lienType": "mortgage", "lienHolderName": "First Bank"},
+                {"lienType": "Encumbrance", "lienComment": "Utility easement"},
+            ]},
         ]
     }
 
@@ -350,7 +353,8 @@ async def test_lienholder_details_walks_past_a_property_with_no_liens():
             details = await fetch_lienholder_details_attom(client, "NJ-001-ABC", "NJ")
 
     # ATTOM returns one entry per matched property and the first can be empty,
-    # so stopping at it would report a clear title on an encumbered parcel.
+    # so stopping at it would report a clear title on an encumbered parcel. The
+    # easement sits in the same list and nobody holds it.
     assert [d.lienholder_name for d in details] == ["First Bank"]
 
 

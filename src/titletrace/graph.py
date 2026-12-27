@@ -224,8 +224,8 @@ def build_graph(client: httpx.AsyncClient, synthesize=synthesize_report) -> Stat
     """Compile and return the TitleTrace LangGraph. Pass a shared httpx client
     so all node coroutines share a single connection pool.
 
-    `synthesize` is injected the same way `client` is, so the recorded-trace
-    demo can run the graph without an ANTHROPIC_API_KEY. Everything before this
+    `synthesize` is injected the same way `client` is, so the demo can run the
+    graph on sample data without an ANTHROPIC_API_KEY. Everything before this
     node is unaffected by the substitution."""
     g = StateGraph(TraceState)
 

@@ -68,23 +68,29 @@ def _esri_date(value) -> str | None:
     return datetime.fromtimestamp(value / 1000, tz=timezone.utc).date().isoformat()
 
 
-async def _fetch_panel(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
+async def _fetch_panel(
+    client: httpx.AsyncClient, lat: float, lon: float, study: str | None
+) -> dict:
     """FIRM panel id and effective date, from layer 3. Provenance for the zone
-    above it, so a failure here must not discard the zone itself."""
+    above it, so a failure here must not discard the zone itself.
+
+    Near a county line FEMA answers with every neighbour's sheet that overlaps
+    the point, in no useful order. The right one shares the zone's DFIRM_ID.
+    """
     try:
         data = await get_json(client, _PANEL_BASE, params={
             "geometry": f"{lon},{lat}",
             "geometryType": "esriGeometryPoint",
             "spatialRel": "esriSpatialRelIntersects",
-            "outFields": "FIRM_PAN,EFF_DATE",
+            "outFields": "FIRM_PAN,EFF_DATE,DFIRM_ID",
             "returnGeometry": "false",
             "f": "json",
         })
     except Exception:
         logger.warning("fema_panel_lookup_failed lat=%s lon=%s", lat, lon)
         return {}
-    features = data.get("features", [])
-    return features[0].get("attributes", {}) if features else {}
+    panels = [feature.get("attributes", {}) for feature in data.get("features", [])]
+    return next((p for p in panels if p.get("DFIRM_ID") == study), {})
 
 
 async def fetch_flood_zone(
@@ -101,7 +107,7 @@ async def fetch_flood_zone(
         "geometry": f"{lon},{lat}",
         "geometryType": "esriGeometryPoint",
         "spatialRel": "esriSpatialRelIntersects",
-        "outFields": "FLD_ZONE,ZONE_SUBTY",
+        "outFields": "FLD_ZONE,ZONE_SUBTY,DFIRM_ID",
         "returnGeometry": "false",
         "f": "json",
     }
@@ -116,10 +122,10 @@ async def fetch_flood_zone(
     zone = (attrs.get("FLD_ZONE") or "").strip()
     subtype = (attrs.get("ZONE_SUBTY") or "").strip()
 
-    panel = await _fetch_panel(client, lat, lon)
+    panel = await _fetch_panel(client, lat, lon, attrs.get("DFIRM_ID"))
     return FloodZoneResult(
         zone_designation=zone or "Unknown",
         zone_description=_sentence_case(subtype) if subtype else _zone_description(zone),
-        firm_panel=panel.get("FIRM_PAN") or panel.get("FIRM_PANEL"),
+        firm_panel=panel.get("FIRM_PAN"),
         effective_date=_esri_date(panel.get("EFF_DATE")),
     )

@@ -47,7 +47,7 @@ async def test_panel_dates_arrive_as_epoch_millis_and_become_strings():
                 {"attributes": {"FLD_ZONE": "AE", "ZONE_SUBTY": ""}}
             ]})
         return httpx.Response(200, json={"features": [
-            {"attributes": {"FIRM_PANEL": "34007C0084G", "EFF_DATE": 1551398400000}}
+            {"attributes": {"FIRM_PAN": "34007C0084G", "EFF_DATE": 1551398400000}}
         ]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:

@@ -7,8 +7,8 @@ GET  /health          -- liveness check
 The demo route exists because the live one cannot be put on an open URL: ATTOM
 allows 200 calls a month and the synthesis step spends money per request. It
 runs live when both keys are configured and the budget holds, and falls back to
-recorded vendor responses otherwise. Either way it names the mode it used, so a
-recorded trace is never mistaken for proof the deployment can do the live one.
+sample data otherwise. Either way it names the mode it used, because the sample
+puts made-up owners and debts on street addresses.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from titletrace.api.http_client import get_http_client
 from titletrace.api import rate_limit
-from titletrace.demo import RECORDED_ADDRESSES, demo_client
+from titletrace.demo import SAMPLE_ADDRESSES, demo_client
 from titletrace.graph import build_graph
 from titletrace.nodes.synthesize_report import _CAP, _build_prompt, synthesize_report
 from titletrace.state import TraceState, blank_state
@@ -59,8 +59,8 @@ async def trace(req: TraceRequest, request: Request):
     # Same ledger the demo route uses. The quota belongs to the shared ATTOM
     # key, not to a route, and this one was spending it uncounted: 34 anonymous
     # requests here would empty a 200-call month and leave the demo nothing to
-    # serve live. Unlike the demo route there is no recorded mode to fall back
-    # to, so an exhausted allowance is a refusal. One status for every blocker,
+    # serve live. Unlike the demo route there is no sample to fall back on, so
+    # an exhausted allowance is a refusal. One status for every blocker,
     # because a missing key and a spent quota both mean the server cannot run a
     # live trace right now and the reason sentence says which.
     #
@@ -182,12 +182,12 @@ def _record_live_trace() -> None:
 
 
 def _live_is_available() -> tuple[bool, str]:
-    """Both keys and budget, or it is not live. Reported as a sentence because
-    the page shows it: 'recorded' with no reason invites the reader to guess."""
+    """Both keys and budget, or it is not live. The reason is a sentence because
+    the demo page shows it and /api/trace refuses with it."""
     if not os.environ.get("ATTOM_API_KEY"):
-        return False, "No ATTOM key configured, so vendor lookups are served from recordings."
+        return False, "No ATTOM key is configured, so live lookups are off."
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        return False, "No Anthropic key configured, so the report is not generated."
+        return False, "No Anthropic key is configured, so live lookups are off."
     if _quota_unwritable:
         return False, (
             "The live-trace ledger cannot be written, so live mode is off until that is "
@@ -196,20 +196,24 @@ def _live_is_available() -> tuple[bool, str]:
     used = _live_traces_used()
     if used >= _LIVE_TRACES_PER_MONTH:
         return False, (
-            f"This month's live-trace share is used ({used} of {_LIVE_TRACES_PER_MONTH}), "
-            "so the trace is served from recordings. ATTOM's free tier is the quota being "
-            "protected, not a dollar budget."
+            f"This month's live-trace share is used ({used} of {_LIVE_TRACES_PER_MONTH}). "
+            "ATTOM's free tier is the quota being protected, not a dollar budget."
         )
     verdict = _CAP.check(0.0)
     if not verdict.allowed:
         return False, (
             f"This month's model budget of ${_CAP_BUDGET:.2f} is spent, "
-            "so the trace is served from recordings until it resets."
+            "so live lookups are off until it resets."
         )
     return True, "Live vendor lookups, with the model budget still open."
 
 
 _CAP_BUDGET = float(os.environ.get("TITLETRACE_MONTHLY_BUDGET_USD", "5.00"))
+
+_SAMPLE_NOTICE = (
+    "The owner, deeds, debts and lot details in this sample are made up. "
+    "The flood zone is FEMA's own answer."
+)
 
 
 @router.post("/api/demo/trace")
@@ -219,18 +223,17 @@ async def demo_trace(req: TraceRequest, request: Request):
         raise HTTPException(status_code=422, detail="address is required")
 
     live, reason = _live_is_available()
-    # This route already knows how to serve a recorded trace and say why, so a
+    # This route already knows how to serve the sample and say why, so a
     # throttled caller gets that rather than a 429. The page keeps working and
     # the reason names the throttle. Only checked when the request would
-    # actually go live, because a recorded trace spends nothing worth rationing.
+    # actually go live, because a sample trace spends nothing worth rationing.
     if live:
         allowed, _ = rate_limit.check(rate_limit.client_ip(request.headers))
         if not allowed:
             live = False
-            reason = (
-                f"At most {rate_limit.TRACES_PER_HOUR} live traces an hour from one address, "
-                "so this one is served from recordings."
-            )
+            reason = f"At most {rate_limit.TRACES_PER_HOUR} live traces an hour from one address."
+    if not live:
+        reason = f"{_SAMPLE_NOTICE} {reason}"
     t0 = time.monotonic()
 
     if live:
@@ -250,19 +253,19 @@ async def demo_trace(req: TraceRequest, request: Request):
     duration_ms = int((time.monotonic() - t0) * 1000)
     parcel = result.get("parcel")
     error = result.get("error")
-    # In recorded mode a missing parcel always means a missing recording, so the
-    # graph's own "verify the address" message is replaced rather than kept. It
-    # would tell someone their perfectly good address was wrong.
+    # A sample trace with no parcel only means the address is not in the sample,
+    # so the graph's own "verify the address" message is replaced rather than
+    # kept. It would tell someone their perfectly good address was wrong.
     if not live and parcel is None:
         error = (
-            f"No recorded trace for {address!r}. This demo runs on recorded vendor "
-            "responses, so it only covers: " + "; ".join(RECORDED_ADDRESSES) + "."
+            f"No sample data for {address!r}. This demo only covers: "
+            + "; ".join(SAMPLE_ADDRESSES) + "."
         )
 
     report = result.get("report")
     return {
         "address": address,
-        "mode": "live" if live else "recorded",
+        "mode": "live" if live else "sample",
         "mode_reason": reason,
         "duration_ms": duration_ms,
         "parcel": parcel.model_dump() if parcel else None,
