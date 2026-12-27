@@ -1,12 +1,7 @@
-"""Philadelphia OPA (Office of Property Assessment) + OpenDataPhilly client.
+"""Philadelphia parcels, deeds and property tax, from the city's open data.
 
-Both APIs are free with no key required. OPA provides parcel details,
-owner name, assessment, and tax status for Philadelphia properties.
-OpenDataPhilly supplements with deed transfer history.
-
-OPA API: https://data.phila.gov/resource/w7rb-qrpr.json (Socrata)
-OPA tax: https://data.phila.gov/resource/3qem-6v3v.json (Real Estate Tax)
-Transfers: https://data.phila.gov/resource/2upd-bkgb.json (Property Transfers)
+Free, with no key. The city answers SQL at one address. It refuses the tax table
+with a 403, because it now publishes who owes property tax only as totals by area.
 """
 
 from __future__ import annotations
@@ -20,27 +15,35 @@ from titletrace.state import OwnerRecord, ParcelResult, TaxStatus
 
 logger = logging.getLogger(__name__)
 
-_OPA_BASE = "https://data.phila.gov/resource"
-_PARCEL_ENDPOINT = f"{_OPA_BASE}/w7rb-qrpr.json"
-_TAX_ENDPOINT = f"{_OPA_BASE}/3qem-6v3v.json"
-_TRANSFER_ENDPOINT = f"{_OPA_BASE}/2upd-bkgb.json"
+_SQL = "https://phl.carto.com/api/v2/sql"
 
 
-async def _rows(client: httpx.AsyncClient, url: str, params: dict[str, str]) -> list[dict]:
-    """The rows in one answer. An error can arrive as an object with a 200, and
-    that has to fail like any other bad reply instead of being read as a row."""
-    data = await get_json(client, url, params=params)
-    if not isinstance(data, list):
-        raise httpx.DecodingError(f"no row list from {url}")
-    return data
+def _quote(text: str) -> str:
+    """The city takes a whole statement and no parameters, and a stranger typed the
+    street that goes into it."""
+    return "'" + text.replace("'", "''") + "'"
+
+
+async def _rows(client: httpx.AsyncClient, sql: str) -> list[dict]:
+    """The rows in one answer. An error can arrive with a 200, and that has to fail
+    like any other bad reply instead of being read as no rows."""
+    data = await get_json(client, _SQL, params={"q": sql})
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise httpx.DecodingError(f"no row list from {_SQL}")
+    return rows
 
 
 async def fetch_parcel_opa(
     client: httpx.AsyncClient,
     address: str,
 ) -> ParcelResult | None:
-    """Look up a Philadelphia parcel by street address via the OPA API."""
-    rows = await _rows(client, _PARCEL_ENDPOINT, {"location": address, "$limit": "1"})
+    """Look up a Philadelphia parcel by street address. The city stores them in capitals."""
+    rows = await _rows(client, (
+        "SELECT parcel_number, location, zip_code, owner_1, total_area, year_built, "
+        "category_code_description, ST_Y(the_geom) AS lat, ST_X(the_geom) AS lng "
+        f"FROM opa_properties_public WHERE location = {_quote(address.upper())} LIMIT 1"
+    ))
     if not rows:
         return None
     r = rows[0]
@@ -54,8 +57,6 @@ async def fetch_parcel_opa(
         lot_size_sqft=as_float(r.get("total_area")),
         year_built=as_int(r.get("year_built")),
         land_use=r.get("category_code_description"),
-        # Field names "lat"/"lng" are an educated guess for this dataset,
-        # not live-verified -- see the ParcelResult docstring in state.py.
         latitude=as_float(r.get("lat")),
         longitude=as_float(r.get("lng")),
         source="Philadelphia OPA",
@@ -66,8 +67,11 @@ async def fetch_tax_status_opa(
     client: httpx.AsyncClient,
     parcel_id: str,
 ) -> TaxStatus | None:
-    """Retrieve tax delinquency status from the Philadelphia Real Estate Tax dataset."""
-    rows = await _rows(client, _TAX_ENDPOINT, {"parcel_number": parcel_id, "$limit": "1"})
+    """Retrieve tax delinquency status from the city's delinquency table."""
+    rows = await _rows(client, (
+        "SELECT * FROM real_estate_tax_delinquencies "
+        f"WHERE opa_number = {_quote(parcel_id)} LIMIT 1"
+    ))
     if not rows:
         return None
     r = rows[0]
@@ -95,11 +99,13 @@ async def fetch_ownership_history_opa(
     limit: int = 10,
 ) -> list[OwnerRecord]:
     """Retrieve deed transfer history for a Philadelphia parcel."""
-    rows = await _rows(
-        client,
-        _TRANSFER_ENDPOINT,
-        {"opa_account_num": parcel_id, "$limit": str(limit), "$order": "display_date DESC"},
-    )
+    # Mortgages share this table, and changes to one are filed as miscellaneous deeds.
+    rows = await _rows(client, (
+        "SELECT grantees, display_date, total_consideration, document_type FROM rtt_summary "
+        f"WHERE opa_account_num = {_quote(parcel_id)} AND document_type LIKE '%DEED%' "
+        "AND document_type NOT IN ('MISCELLANEOUS DEED', 'DEED MISCELLANEOUS') "
+        f"ORDER BY display_date DESC NULLS LAST LIMIT {limit}"
+    ))
     records = []
     for r in rows:
         records.append(

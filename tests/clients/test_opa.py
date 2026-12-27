@@ -6,10 +6,13 @@ from titletrace.clients.opa import (
     fetch_parcel_opa,
     fetch_tax_status_opa,
     fetch_ownership_history_opa,
-    _PARCEL_ENDPOINT,
-    _TAX_ENDPOINT,
-    _TRANSFER_ENDPOINT,
 )
+
+CITY = "https://phl.carto.com/api/v2/sql"
+
+
+def _city(*rows):
+    return httpx.Response(200, json={"rows": list(rows), "total_rows": len(rows)})
 
 
 @pytest.fixture
@@ -19,62 +22,53 @@ def client():
 
 @pytest.mark.asyncio
 async def test_fetch_parcel_opa_success(client):
-    payload = [
-        {
-            "parcel_number": "883309300",
-            "location": "1234 MARKET ST",
-            "zip_code": "19107",
-            "owner_1": "SMITH JOHN",
-            "total_area": "1500",
-            "year_built": "1920",
-            "category_code_description": "Single Family",
-        }
-    ]
+    """The city's answer for this street on 2026-12-27, with a made-up owner. It
+    stores streets in capitals and matches them exactly."""
+    row = {
+        "parcel_number": "883309050",
+        "location": "1234 MARKET ST",
+        "zip_code": "19107",
+        "owner_1": "SMITH JOHN",
+        "total_area": 50160,
+        "year_built": "1973",
+        "category_code_description": "OFFICES",
+        "lat": 39.95166149591173,
+        "lng": -75.16097669322146,
+    }
     with respx.mock:
-        respx.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
+        asked = respx.get(CITY).mock(return_value=_city(row))
         result = await fetch_parcel_opa(client, "1234 Market St")
 
+    query = asked.calls.last.request.url.params["q"]
+    assert "location = '1234 MARKET ST'" in query
+    assert "ST_Y(the_geom) AS lat, ST_X(the_geom) AS lng" in query
     assert result is not None
-    assert result.parcel_id == "883309300"
+    assert result.parcel_id == "883309050"
     assert result.owner_name == "SMITH JOHN"
-    assert result.year_built == 1920
-    assert result.lot_size_sqft == 1500.0
+    assert result.year_built == 1973
+    assert result.lot_size_sqft == 50160.0
+    assert (result.latitude, result.longitude) == (39.95166149591173, -75.16097669322146)
     assert result.source == "Philadelphia OPA"
     assert result.city == "Philadelphia"
     assert result.state == "PA"
 
 
 @pytest.mark.asyncio
-async def test_fetch_parcel_opa_not_found(client):
+async def test_a_quote_in_the_street_stays_inside_the_query(client):
     with respx.mock:
-        respx.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=[]))
-        result = await fetch_parcel_opa(client, "9999 Fake St")
+        asked = respx.get(CITY).mock(return_value=_city())
+        await fetch_parcel_opa(client, "1 O'Neill St' OR '1'='1")
 
-    assert result is None
+    assert "location = '1 O''NEILL ST'' OR ''1''=''1' LIMIT 1" in asked.calls.last.request.url.params["q"]
 
 
 @pytest.mark.asyncio
-async def test_fetch_parcel_opa_includes_coordinates_when_present(client):
-    payload = [
-        {
-            "parcel_number": "884000100",
-            "location": "1234 MARKET ST",
-            "zip_code": "19107",
-            "owner_1": "SMITH JOHN",
-            "total_area": "1200",
-            "year_built": "1920",
-            "category_code_description": "ROW W/OFF STREET PARKING",
-            "lat": "39.952740",
-            "lng": "-75.163590",
-        }
-    ]
+async def test_fetch_parcel_opa_not_found(client):
     with respx.mock:
-        respx.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
-        result = await fetch_parcel_opa(client, "1234 MARKET ST")
+        respx.get(CITY).mock(return_value=_city())
+        result = await fetch_parcel_opa(client, "9999 Fake St")
 
-    assert result is not None
-    assert result.latitude == pytest.approx(39.952740)
-    assert result.longitude == pytest.approx(-75.163590)
+    assert result is None
 
 
 @pytest.mark.asyncio
@@ -87,7 +81,7 @@ async def test_fetch_parcel_opa_missing_coordinates_is_none(client):
         }
     ]
     with respx.mock:
-        respx.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
+        respx.get(CITY).mock(return_value=_city(*payload))
         result = await fetch_parcel_opa(client, "1234 MARKET ST")
 
     assert result is not None
@@ -105,9 +99,10 @@ async def test_fetch_tax_status_opa_delinquent(client):
         }
     ]
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
+        asked = respx.get(CITY).mock(return_value=_city(*payload))
         result = await fetch_tax_status_opa(client, "883309300")
 
+    assert "opa_number = '883309300'" in asked.calls.last.request.url.params["q"]
     assert result is not None
     assert result.is_delinquent is True
     assert result.balance_due == 4500.75
@@ -119,7 +114,7 @@ async def test_fetch_tax_status_opa_delinquent(client):
 async def test_fetch_tax_status_opa_current(client):
     payload = [{"parcel_number": "883309300", "total_due": "0", "last_year_paid": "2025"}]
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
+        respx.get(CITY).mock(return_value=_city(*payload))
         result = await fetch_tax_status_opa(client, "883309300")
 
     assert result is not None
@@ -130,7 +125,7 @@ async def test_fetch_tax_status_opa_current(client):
 @pytest.mark.asyncio
 async def test_fetch_tax_status_opa_not_found(client):
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=[]))
+        respx.get(CITY).mock(return_value=_city())
         result = await fetch_tax_status_opa(client, "000000000")
 
     assert result is None
@@ -153,7 +148,7 @@ async def test_fetch_ownership_history_opa(client):
         },
     ]
     with respx.mock:
-        respx.get(_TRANSFER_ENDPOINT).mock(return_value=httpx.Response(200, json=payload))
+        respx.get(CITY).mock(return_value=_city(*payload))
         records = await fetch_ownership_history_opa(client, "883309300")
 
     assert len(records) == 2
@@ -166,8 +161,8 @@ async def test_fetch_ownership_history_opa(client):
 @pytest.mark.asyncio
 async def test_a_deed_with_a_null_grantee_does_not_end_the_trace(client):
     with respx.mock:
-        respx.get(_TRANSFER_ENDPOINT).mock(
-            return_value=httpx.Response(200, json=[{"grantees": None, "document_type": "DEED"}])
+        respx.get(CITY).mock(
+            return_value=_city({"grantees": None, "document_type": "DEED"})
         )
         records = await fetch_ownership_history_opa(client, "883309300")
 
@@ -181,8 +176,8 @@ async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
     could parse must not come back as False. Before this, float("N/A") raised
     ValueError and ended the trace; reading it as 0.0 would be worse, telling a
     title search the taxes are clear on the strength of an unreadable value."""
-    respx.get(_TAX_ENDPOINT).mock(
-        return_value=httpx.Response(200, json=[{"total_due": "N/A", "last_year_paid": "2022"}])
+    respx.get(CITY).mock(
+        return_value=_city({"total_due": "N/A", "last_year_paid": "2022"})
     )
 
     result = await fetch_tax_status_opa(client, "883309300")
@@ -194,8 +189,8 @@ async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
 @respx.mock
 async def test_a_missing_balance_still_reads_as_nothing_owed(client):
     """An absent total_due on a row that exists is a real zero, not a gap."""
-    respx.get(_TAX_ENDPOINT).mock(
-        return_value=httpx.Response(200, json=[{"last_year_paid": "2025"}])
+    respx.get(CITY).mock(
+        return_value=_city({"last_year_paid": "2025"})
     )
 
     result = await fetch_tax_status_opa(client, "883309300")
@@ -209,8 +204,8 @@ async def test_a_missing_balance_still_reads_as_nothing_owed(client):
 @respx.mock
 async def test_an_unreadable_year_does_not_discard_the_balance(client):
     """One bad field should cost that field, not the record around it."""
-    respx.get(_TAX_ENDPOINT).mock(
-        return_value=httpx.Response(200, json=[{"total_due": "4500.75", "last_year_paid": "n/a"}])
+    respx.get(CITY).mock(
+        return_value=_city({"total_due": "4500.75", "last_year_paid": "n/a"})
     )
 
     result = await fetch_tax_status_opa(client, "883309300")
@@ -221,20 +216,30 @@ async def test_an_unreadable_year_does_not_discard_the_balance(client):
     assert result.last_paid_year is None
 
 
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("endpoint,look_up", [
-    (_PARCEL_ENDPOINT, fetch_parcel_opa),
-    (_TAX_ENDPOINT, fetch_tax_status_opa),
-    (_TRANSFER_ENDPOINT, fetch_ownership_history_opa),
-])
+@pytest.mark.parametrize("look_up", [fetch_parcel_opa, fetch_tax_status_opa, fetch_ownership_history_opa])
 @respx.mock
-async def test_an_error_sent_with_a_200_is_a_failed_lookup(client, endpoint, look_up):
-    """The city answers with a list of rows. An object is an error report, and
-    reading it as a row raised a KeyError that ended the whole trace."""
-    respx.get(endpoint).mock(
-        return_value=httpx.Response(200, json={"error": True, "message": "Internal error"})
-    )
+async def test_an_error_sent_with_a_200_is_a_failed_lookup(client, look_up):
+    """The city answers with rows. Anything else is an error report, and reading
+    it as a row raised a KeyError that ended the whole trace."""
+    respx.get(CITY).mock(return_value=httpx.Response(200, json={"error": ["Internal error"]}))
 
     with pytest.raises(httpx.RequestError):
         await look_up(client, "883309300")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_only_deeds_are_asked_for_as_owners(client):
+    """The city files mortgages with the deeds, so without this a lender reads as
+    an owner. It files mortgage changes as miscellaneous deeds, so those are left
+    out too, apart from the taxed ones, which mostly have a sale price."""
+    asked = respx.get(CITY).mock(return_value=_city())
+
+    await fetch_ownership_history_opa(client, "883309050")
+
+    query = asked.calls.last.request.url.params["q"]
+    assert "opa_account_num = '883309050'" in query
+    assert "document_type LIKE '%DEED%'" in query
+    assert "document_type NOT IN ('MISCELLANEOUS DEED', 'DEED MISCELLANEOUS')" in query
+    assert "ORDER BY display_date DESC NULLS LAST LIMIT 10" in query

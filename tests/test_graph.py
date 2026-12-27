@@ -14,7 +14,7 @@ import respx
 
 from titletrace.clients.attom import _ATTOM_BASE
 from titletrace.clients.fema import _FEMA_BASE
-from titletrace.clients.opa import _TAX_ENDPOINT
+from titletrace.clients.opa import _SQL
 from titletrace.graph import (
     _determine_tax_status,
     _fetch_flood_zone,
@@ -138,7 +138,7 @@ async def test_determine_tax_status_survives_an_unreadable_vendor_number():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=opa_payload))
+        respx.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": opa_payload}))
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
 
@@ -147,8 +147,6 @@ async def test_determine_tax_status_survives_an_unreadable_vendor_number():
 
 @pytest.mark.asyncio
 async def test_determine_tax_status_philadelphia_uses_opa():
-    from titletrace.clients.opa import _TAX_ENDPOINT
-
     opa_payload = [{"total_due": "1500.00", "last_year_paid": "2022"}]
     state = {
         "city": "Philadelphia", "state": "PA",
@@ -159,7 +157,7 @@ async def test_determine_tax_status_philadelphia_uses_opa():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=opa_payload))
+        respx.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": opa_payload}))
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
 
@@ -240,7 +238,12 @@ async def test_fetch_zoning_degrades_on_network_error():
 
 
 @pytest.mark.asyncio
-async def test_determine_tax_status_philadelphia_degrades_on_500():
+@pytest.mark.parametrize("refusal", [
+    httpx.Response(500, json={}),
+    # The city's own answer on 2026-12-27. It stopped publishing who owes tax.
+    httpx.Response(403, json={"error": ["permission denied for table real_estate_tax_delinquencies"]}),
+])
+async def test_a_philadelphia_tax_lookup_that_fails_is_listed_as_failed(refusal):
     state = {
         "city": "Philadelphia", "state": "PA",
         "parcel": ParcelResult(
@@ -250,7 +253,7 @@ async def test_determine_tax_status_philadelphia_degrades_on_500():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(500, json={}))
+        respx.get(_SQL).mock(return_value=refusal)
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
     assert result == {"tax_status": None, "failed_lookups": ["tax status"]}

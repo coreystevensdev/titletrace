@@ -3,7 +3,7 @@ import pytest
 import respx
 
 from titletrace.clients.attom import _ATTOM_BASE
-from titletrace.clients.opa import _PARCEL_ENDPOINT
+from titletrace.clients.opa import _SQL
 from titletrace.nodes.fetch_parcel import fetch_parcel
 
 PARCEL_DETAIL_URL = f"{_ATTOM_BASE}/property/detail"
@@ -164,7 +164,7 @@ async def test_only_philadelphia_itself_is_looked_up_in_philadelphia(client, cit
     street and no town, so it could answer with a Philadelphia house."""
     state = _state(f"12 Kimber St, {city}, PA 17959") | {"state": "PA", "city": city}
     with respx.mock(assert_all_called=False) as vendors:
-        opa = vendors.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=[]))
+        opa = vendors.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": []}))
         vendors.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(200, json={"property": []}))
         await fetch_parcel(state, client)
 
