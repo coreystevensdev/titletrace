@@ -124,9 +124,10 @@ async def test_determine_tax_status_no_parcel_is_none():
 async def test_determine_tax_status_survives_an_unreadable_vendor_number():
     """The node catches httpx errors. A ValueError from float("N/A") is not one,
     so before as_float it escaped this handler and ended the whole trace instead
-    of leaving a gap. The Philadelphia branch has to be the one under test: with
-    city unset the predicate routes to ATTOM and OPA is never called, which is
-    how a first pass at this test reported a clean pass against the wrong path.
+    of leaving a gap, and later it left one nobody was told about. The Philadelphia
+    branch has to be the one under test: with city unset the predicate routes to
+    ATTOM and OPA is never called, which is how a first pass at this test reported
+    a clean pass against the wrong path.
     """
     opa_payload = [{"total_due": "N/A", "last_year_paid": "2022"}]
     state = {
@@ -142,7 +143,7 @@ async def test_determine_tax_status_survives_an_unreadable_vendor_number():
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
 
-    assert result["tax_status"] is None
+    assert result == {"tax_status": None, "failed_lookups": ["tax status"]}
 
 
 @pytest.mark.asyncio

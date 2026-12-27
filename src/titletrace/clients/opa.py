@@ -6,14 +6,10 @@ with a 403, because it now publishes who owes property tax only as totals by are
 
 from __future__ import annotations
 
-import logging
-
 import httpx
 
 from titletrace.clients._base import as_float, as_int, get_json
 from titletrace.state import OwnerRecord, ParcelResult, TaxStatus
-
-logger = logging.getLogger(__name__)
 
 _SQL = "https://phl.carto.com/api/v2/sql"
 
@@ -81,9 +77,8 @@ async def fetch_tax_status_opa(
         # A balance that is present but unreadable is not a balance of zero.
         # is_delinquent is a bool with no third state, so reporting False here
         # would tell a title search the taxes are clear on the strength of a
-        # value nobody could parse. None makes it a data gap instead.
-        logger.warning("opa_tax_status_unreadable_balance parcel=%s value=%r", parcel_id, raw_due)
-        return None
+        # value nobody could parse. Raising lists the lookup as failed instead.
+        raise httpx.DecodingError(f"unreadable balance {raw_due!r} for parcel {parcel_id}")
     balance = balance or 0.0
     return TaxStatus(
         is_delinquent=balance > 0,

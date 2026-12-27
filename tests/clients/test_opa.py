@@ -171,7 +171,7 @@ async def test_a_deed_with_a_null_grantee_does_not_end_the_trace(client):
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
+async def test_an_unreadable_balance_is_a_failed_lookup_not_a_clean_bill(client):
     """is_delinquent is a plain bool with no third state, so a balance nobody
     could parse must not come back as False. Before this, float("N/A") raised
     ValueError and ended the trace; reading it as 0.0 would be worse, telling a
@@ -180,9 +180,8 @@ async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
         return_value=_city({"total_due": "N/A", "last_year_paid": "2022"})
     )
 
-    result = await fetch_tax_status_opa(client, "883309300")
-
-    assert result is None
+    with pytest.raises(httpx.RequestError):
+        await fetch_tax_status_opa(client, "883309300")
 
 
 @pytest.mark.asyncio

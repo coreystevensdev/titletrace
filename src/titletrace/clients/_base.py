@@ -33,8 +33,8 @@ def as_float(value: object) -> float | None:
     if value is None or value == "":
         return None
     try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        return float(str(value).replace("$", "").replace(",", ""))
+    except ValueError:
         logger.warning("unparseable_vendor_number value=%r", value)
         return None
 
