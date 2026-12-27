@@ -52,6 +52,8 @@ def test_an_address_outside_the_sample_says_so_rather_than_half_answering(client
     assert body["mode"] == "sample"
     assert body["error"].startswith("No sample data for '1 Nowhere Ln, Scranton, PA 18503'.")
     assert SAMPLE_ADDRESSES[0] in body["error"]
+    # nothing is on the page for the made-up notice to be about
+    assert body["mode_reason"] == "No ATTOM key is configured, so live lookups are off."
 
 
 def test_the_demo_returns_the_prompt_the_model_would_receive(client):

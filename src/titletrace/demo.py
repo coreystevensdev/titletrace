@@ -28,6 +28,7 @@ SAMPLE_ADDRESSES = [
     "45 Lafayette Ave, Haddonfield, NJ 08033",
     "812 Morris Rd, Wayne, PA 19087",
 ]
+_PHILADELPHIA, _HADDONFIELD, _WAYNE = SAMPLE_ADDRESSES
 
 _ATTOM = "api.gateway.attomdata.com"
 _OPA = "data.phila.gov"
@@ -48,22 +49,23 @@ def _attom_property(apn, line1, city, state, postal, owner, lot, year, sub, lat,
     }
 
 
+def _at(address: str):
+    """Match an ATTOM lookup for this whole address. Matching a word of the street
+    gave 10 Morris Ave in Morristown the owner and the liens made up for Wayne."""
+    street, town = address.lower().split(", ", 1)
+    return lambda p: (p.get("address1", "").lower(), p.get("address2", "").lower()) == (street, town)
+
+
 _HADDONFIELD_APN = "08-00042-0000-00017"
 _WAYNE_APN = "23-05501-0000-00003"
 
 # Keyed by (host, path) with a predicate on params where one endpoint serves
 # several parcels. A miss is a 404 on purpose: see test_demo.py.
 _SAMPLES: list[tuple[str, str, object, dict]] = [
-    # Philadelphia goes through OPA, not ATTOM.
-    # Matched on the queried address, not unconditionally. With predicate=None
-    # here, every Philadelphia address returned this parcel: asking for
-    # "1600 Market St" answered "1201 CHESTNUT ST" owned by CHESTNUT PARTNERS LP,
-    # with the tax and ownership entries below agreeing, so the whole trace
-    # looked like a real answer to a question nobody asked. routes.demo_trace
-    # already says "No sample data for X" when the parcel comes back None; it
-    # never got the chance.
+    # Philadelphia goes through OPA, not ATTOM. OPA is asked for a street with no
+    # town, so the street is all there is to match.
     (_OPA, "/resource/w7rb-qrpr.json",
-     lambda p: "chestnut" in (p.get("location") or "").lower(), [{
+     lambda p: p.get("location", "").lower() == "1201 chestnut st", [{
         "parcel_number": "882026000",
         "location": "1201 CHESTNUT ST",
         "owner_1": "CHESTNUT PARTNERS LP",
@@ -96,7 +98,7 @@ _SAMPLES: list[tuple[str, str, object, dict]] = [
     # Zoning goes to ATTOM by street address even for Philadelphia, so the OPA
     # parcel above cannot answer it.
     (_ATTOM, "/propertyapi/v1.0.0/property/detail",
-     lambda p: "Chestnut" in (p.get("address1") or "") or p.get("apn") == "882026000",
+     _at(_PHILADELPHIA),
      _attom_property("882026000", "1201 Chestnut St", "Philadelphia", "PA", "19107",
                      "CHESTNUT PARTNERS LP", "4200", "1923", "CMX-5",
                      39.950430, -75.161270, prop_class="Commercial")),
@@ -117,12 +119,12 @@ _SAMPLES: list[tuple[str, str, object, dict]] = [
 
     # Haddonfield NJ: clean title, no liens, so the drill-down branch is skipped.
     (_ATTOM, "/propertyapi/v1.0.0/property/detail",
-     lambda p: "Lafayette" in (p.get("address1") or "") or p.get("apn") == _HADDONFIELD_APN,
+     _at(_HADDONFIELD),
      _attom_property(_HADDONFIELD_APN, "45 Lafayette Ave", "Haddonfield", "NJ", "08033",
                      "REYES, MARISOL & REYES, DANIEL", "9148", "1908", "Single Family",
                      39.891400, -75.037600)),
     (_ATTOM, "/propertyapi/v1.0.0/saleshistory/basichistory",
-     lambda p: "Lafayette" in (p.get("address1") or ""), {
+     _at(_HADDONFIELD), {
         "property": [
             {"owner": {"owner1": {"fullName": "REYES, MARISOL & REYES, DANIEL"}},
              "sale": {"saleTransDate": "2017-04-28", "saleAmt": "615000", "transType": "WARRANTY DEED"}},
@@ -136,12 +138,12 @@ _SAMPLES: list[tuple[str, str, object, dict]] = [
     # Wayne PA: two liens plus an easement, which sends it down the drill-down
     # branch and derives tax delinquency from the lien list rather than OPA.
     (_ATTOM, "/propertyapi/v1.0.0/property/detail",
-     lambda p: "Morris" in (p.get("address1") or "") or p.get("apn") == _WAYNE_APN,
+     _at(_WAYNE),
      _attom_property(_WAYNE_APN, "812 Morris Rd", "Wayne", "PA", "19087",
                      "HOLLAND, BRIDGET T", "21780", "1964", "Single Family",
                      40.044900, -75.387800)),
     (_ATTOM, "/propertyapi/v1.0.0/saleshistory/basichistory",
-     lambda p: "Morris" in (p.get("address1") or ""), {
+     _at(_WAYNE), {
         "property": [
             {"owner": {"owner1": {"fullName": "HOLLAND, BRIDGET T"}},
              "sale": {"saleTransDate": "2014-11-03", "saleAmt": "538000", "transType": "WARRANTY DEED"}},

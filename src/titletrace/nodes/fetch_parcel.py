@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 def _is_philadelphia(state: TraceState) -> bool:
     city = (state.get("city") or "").lower()
+    if city == "new philadelphia":  # a borough in Schuylkill County
+        return False
     return state.get("state") == "PA" and ("philadelphia" in city or "philly" in city)
 
 

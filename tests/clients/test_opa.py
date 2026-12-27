@@ -164,6 +164,17 @@ async def test_fetch_ownership_history_opa(client):
 
 
 @pytest.mark.asyncio
+async def test_a_deed_with_a_null_grantee_does_not_end_the_trace(client):
+    with respx.mock:
+        respx.get(_TRANSFER_ENDPOINT).mock(
+            return_value=httpx.Response(200, json=[{"grantees": None, "document_type": "DEED"}])
+        )
+        records = await fetch_ownership_history_opa(client, "883309300")
+
+    assert [(r.owner_name, r.document_type) for r in records] == [("Unknown", "DEED")]
+
+
+@pytest.mark.asyncio
 @respx.mock
 async def test_an_unreadable_balance_is_a_gap_not_a_clean_bill(client):
     """is_delinquent is a plain bool with no third state, so a balance nobody

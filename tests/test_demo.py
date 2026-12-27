@@ -155,31 +155,21 @@ async def test_the_prompt_is_built_from_the_traced_state():
 
 
 @pytest.mark.asyncio
-async def test_a_philadelphia_address_outside_the_sample_returns_no_parcel():
+@pytest.mark.parametrize("address", [
+    "1600 Market St, Philadelphia, PA 19103",
+    "1735 Chestnut St, Philadelphia, PA 19103",
+    "10 Morris Ave, Morristown, NJ 07960",
+    "500 Lafayette St, Newark, NJ 07105",
+    "45 Lafayette Ave, Jersey City, NJ 07304",
+])
+async def test_an_address_outside_the_sample_returns_no_parcel(address):
     """The demo must not answer with a parcel nobody asked about.
 
-    The OPA entries carried predicate=None, so they matched every request to
-    their path regardless of the address queried. Asking the live demo for
-    "1600 Market St" answered "1201 CHESTNUT ST" owned by CHESTNUT PARTNERS LP,
-    with the tax and ownership entries agreeing, so a visitor typing their own
-    address got a complete and confident trace of a different property.
-
-    routes.demo_trace already replaces the error with "No sample data for X. This
-    demo only covers ..." whenever the parcel comes back None. It simply
-    never got the chance.
+    First every Philadelphia address got 1201 Chestnut St. Then any address
+    sharing a street name with a sample got that sample's house, so 10 Morris
+    Ave in Morristown came back owned by HOLLAND, BRIDGET T with two liens.
     """
-    async def no_synthesis(state):
-        return {}
-
-    async with demo_client() as client:
-        graph = build_graph(client, synthesize=no_synthesis)
-        result = await graph.ainvoke({
-            "raw_address": "1600 Market St, Philadelphia, PA 19103",
-            "parcel_id": None, "state": None, "city": None, "parcel": None,
-            "ownership_history": [], "liens": [], "encumbrances": [], "zoning": None,
-            "tax_status": None, "flood_zone": None, "lienholder_details": [],
-            "tax_claim_detail": None, "report": None, "error": None,
-        })
+    result = await _trace(address)
 
     assert result.get("parcel") is None, (
         f"an address outside the sample resolved to {result.get('parcel')!r}, which is "
@@ -188,6 +178,15 @@ async def test_a_philadelphia_address_outside_the_sample_returns_no_parcel():
     # Nothing downstream should have invented content for it either.
     assert result.get("ownership_history") == []
     assert result.get("liens") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address", SAMPLE_ADDRESSES)
+async def test_a_sample_address_typed_in_lower_case_traces_the_same(address):
+    typed = await _trace(address.lower())
+
+    assert typed["parcel"] == (await _trace(address))["parcel"]
+    assert typed.get("failed_lookups", []) == []
 
 
 @pytest.mark.asyncio

@@ -232,8 +232,6 @@ async def demo_trace(req: TraceRequest, request: Request):
         if not allowed:
             live = False
             reason = f"At most {rate_limit.TRACES_PER_HOUR} live traces an hour from one address."
-    if not live:
-        reason = f"{_SAMPLE_NOTICE} {reason}"
     t0 = time.monotonic()
 
     if live:
@@ -253,10 +251,12 @@ async def demo_trace(req: TraceRequest, request: Request):
     duration_ms = int((time.monotonic() - t0) * 1000)
     parcel = result.get("parcel")
     error = result.get("error")
-    # A sample trace with no parcel only means the address is not in the sample,
-    # so the graph's own "verify the address" message is replaced rather than
-    # kept. It would tell someone their perfectly good address was wrong.
-    if not live and parcel is None:
+    if not live and parcel:
+        reason = f"{_SAMPLE_NOTICE} {reason}"
+    elif not live:
+        # A sample trace with no parcel only means the address is not in the sample,
+        # so the graph's own "verify the address" message is replaced rather than
+        # kept. It would tell someone their perfectly good address was wrong.
         error = (
             f"No sample data for {address!r}. This demo only covers: "
             + "; ".join(SAMPLE_ADDRESSES) + "."

@@ -359,6 +359,22 @@ async def test_lienholder_details_walks_past_a_property_with_no_liens():
 
 
 @pytest.mark.asyncio
+async def test_a_lien_with_a_null_type_does_not_end_the_trace(client):
+    """.get("lienType", "") hands a null back, and None.lower() is not an httpx
+    error, so no node caught it."""
+    liens = [{"lienType": None, "lienStatus": None, "lienHolderName": "First Bank"}]
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json={"property": [{"liens": liens}]}))
+        found = await search_liens_attom(client, "NJ-001-ABC", "NJ")
+        easements = await search_encumbrances_attom(client, "NJ-001-ABC", "NJ")
+        holders = await fetch_lienholder_details_attom(client, "NJ-001-ABC", "NJ")
+
+    assert [(lien.lien_type, lien.status) for lien in found] == [("unknown", "unknown")]
+    assert easements == []
+    assert [holder.lienholder_name for holder in holders] == ["First Bank"]
+
+
+@pytest.mark.asyncio
 async def test_a_tax_claim_with_no_year_still_returns_its_amount():
     import httpx
     import respx

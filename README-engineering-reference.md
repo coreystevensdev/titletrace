@@ -21,7 +21,7 @@ curl -X POST localhost:8000/api/trace \
 - LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
 - Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
 - Structured report generation via Claude tool calls, with explicit missing-data reporting.
-- Reported 246 tests using pytest and respx; see evaluation and limitations below.
+- Reported 259 tests using pytest and respx; see evaluation and limitations below.
 
 [Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
 
@@ -124,7 +124,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 ```
 
-All 246 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
+All 259 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
