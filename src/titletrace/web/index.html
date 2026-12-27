@@ -441,11 +441,25 @@ function render(d) {
     !drilled
   ));
 
+  const report = d.report;
   if (d.prompt) {
     out.push(step(
-      "What the model would receive",
+      report ? "What the model received" : "What the model would receive",
       "Assembled from the state above by the same function the live path uses.",
       `<div class="panel"><pre class="prompt">${esc(d.prompt)}</pre></div>`
+    ));
+  }
+
+  if (report) {
+    out.push(step(
+      "The report",
+      "Written by the model from the prompt above.",
+      `<div class="panel">${facts([
+        ...report.findings.map((f) => ["Finding", f]),
+        ["Liens", report.lien_summary],
+        ...report.data_gaps.map((g) => ["Gap", g]),
+        ["Confidence", report.confidence],
+      ])}</div>`
     ));
   }
 

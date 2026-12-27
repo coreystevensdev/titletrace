@@ -49,7 +49,7 @@ def test_every_field_the_page_reads_is_in_the_response(client):
     for key in ("mode", "mode_reason", "budget", "duration_ms", "parcel",
                 "ownership_history", "liens", "encumbrances", "zoning",
                 "tax_status", "flood_zone", "lienholder_details",
-                "tax_claim_detail", "failed_lookups", "prompt", "error"):
+                "tax_claim_detail", "failed_lookups", "prompt", "report", "error"):
         assert key in data, f"response lost {key}, which the page reads"
         assert key in page, f"page stopped reading {key}"
 
@@ -120,6 +120,30 @@ def test_a_paused_report_still_shows_what_the_lookups_found(client):
 
     assert shown["message"] == "Report generation is paused."
     assert "HOLLAND, BRIDGET T" in shown["trace"]
+
+
+@needs_node
+def test_the_report_reaches_the_page_as_text(client):
+    """A live trace paid for a report and the page never showed it. The model wrote
+    it from records strangers filed, so none of it may run as markup."""
+    from titletrace.demo import SAMPLE_ADDRESSES
+    from titletrace.state import TraceReport
+
+    report = TraceReport(
+        address=SAMPLE_ADDRESSES[2],
+        lien_summary="A mortgage and a county tax claim.",
+        findings=["<img src=x onerror=alert(1)> holds the mortgage."],
+        data_gaps=["flood zone lookup failed"],
+    )
+    reply = client.post("/api/demo/trace", json={"address": SAMPLE_ADDRESSES[2]}).json()
+    trace = _shown_for(reply | {"mode": "live", "report": report.model_dump()})["trace"]
+
+    assert "A mortgage and a county tax claim." in trace
+    assert "&lt;img src=x onerror=alert(1)&gt; holds the mortgage." in trace
+    assert "<img" not in trace
+    assert "flood zone lookup failed" in trace
+    assert "partial" in trace
+    assert "What the model received" in trace
 
 
 @needs_node
