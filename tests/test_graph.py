@@ -276,10 +276,16 @@ async def test_a_philadelphia_tax_lookup_that_fails_is_listed_as_failed(refusal)
 
 
 @pytest.mark.asyncio
-async def test_fetch_flood_zone_degrades_on_500():
+@pytest.mark.parametrize("answer", [
+    httpx.Response(500, json={}),
+    # FEMA's own answer to a broken query on 2026-12-27, sent with a 200.
+    httpx.Response(200, json={"error": {"code": 400, "message": "Failed to execute query.", "details": []}}),
+    httpx.Response(200, content=b"null"),
+])
+async def test_a_flood_lookup_that_fails_is_listed_as_failed(answer):
     state = {"parcel": _parcel(latitude=40.2216, longitude=-74.7623)}
     with respx.mock:
-        respx.get(_FEMA_BASE).mock(return_value=httpx.Response(500, json={}))
+        respx.get(_FEMA_BASE).mock(return_value=answer)
         async with httpx.AsyncClient() as client:
             result = await _fetch_flood_zone(state, client)
     assert result == {"flood_zone": None, "failed_lookups": ["flood zone"]}

@@ -96,3 +96,20 @@ async def get_json(
                 delay *= 2
             continue
     raise last_exc or httpx.RequestError(f"exhausted retries for {url}")
+
+
+async def get_records(
+    client: httpx.AsyncClient,
+    url: str,
+    key: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The list a vendor sends under `key`. An error can arrive with a 200 and no
+    list, and that has to fail, because read as empty it passes for a clean record."""
+    data = await get_json(client, url, params=params, headers=headers)
+    records = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        raise httpx.DecodingError(f"no {key} list from {url}")
+    return records

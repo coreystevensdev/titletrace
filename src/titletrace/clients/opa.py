@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import httpx
 
-from titletrace.clients._base import as_float, as_int, get_json
+from titletrace.clients._base import as_float, as_int, get_records
 from titletrace.state import OwnerRecord, ParcelResult, TaxStatus
 
 _SQL = "https://phl.carto.com/api/v2/sql"
@@ -21,13 +21,7 @@ def _quote(text: str) -> str:
 
 
 async def _rows(client: httpx.AsyncClient, sql: str) -> list[dict]:
-    """The rows in one answer. An error can arrive with a 200, and that has to fail
-    like any other bad reply instead of being read as no rows."""
-    data = await get_json(client, _SQL, params={"q": sql})
-    rows = data.get("rows") if isinstance(data, dict) else None
-    if not isinstance(rows, list):
-        raise httpx.DecodingError(f"no row list from {_SQL}")
-    return rows
+    return await get_records(client, _SQL, "rows", params={"q": sql})
 
 
 async def fetch_parcel_opa(

@@ -15,7 +15,7 @@ import os
 
 import httpx
 
-from titletrace.clients._base import as_float, as_int, get_json
+from titletrace.clients._base import as_float, as_int, get_records
 from titletrace.state import (
     EncumbranceResult,
     LienResult,
@@ -38,19 +38,16 @@ async def _properties(client: httpx.AsyncClient, path: str, params: dict[str, st
     """The records in one ATTOM answer.
 
     "Nothing on record" arrives as a 400 whose body says SuccessWithoutResult,
-    so that one is an empty list. An answer with no property list at all has to
-    fail, because read as empty it would pass for a clean record.
+    so that one is an empty list.
     """
-    url = f"{_ATTOM_BASE}{path}"
     try:
-        data = await get_json(client, url, params=params, headers=_headers())
+        return await get_records(
+            client, f"{_ATTOM_BASE}{path}", "property", params=params, headers=_headers()
+        )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 400 and "SuccessWithoutResult" in exc.response.text:
             return []
         raise
-    if not isinstance(data, dict) or not isinstance(data.get("property"), list):
-        raise httpx.DecodingError(f"no property list from {url}")
-    return data["property"]
 
 
 async def fetch_parcel_attom(
