@@ -3,87 +3,100 @@
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
 ![229 tests](https://img.shields.io/badge/tests-229-brightgreen)
 
-TitleTrace is a property-record research assistant for Pennsylvania and New Jersey. A LangGraph agent retrieves parcel data, runs five concurrent lookups, conditionally investigates liens and tax claims, and requests a structured report from Claude.
+Give TitleTrace a Pennsylvania or New Jersey address and it gathers the property's public records in one place: who owns it, who has a claim on it and whether it is in a flood zone.
 
-**[Try the demo](https://titletrace.coreystevens.dev/)** · [Engineering reference](README-engineering-reference.md)
+**[Try the live demo](https://titletrace.coreystevens.dev/)**
 
-![Recorded TitleTrace dashboard showing parcel information, parallel lookups, flood-zone details, conditional follow-up and the assembled model prompt](docs/demo.png)
+Built with Python, LangGraph, FastAPI, Claude, Pydantic and httpx.
 
-## Highlights
+![TitleTrace's result for a sample Philadelphia address. The owner and lot details come first, then five lookups side by side: two deeds, two open liens, no other claims, the zoning code and the flood zone.](docs/demo.png)
 
-- Five-way parallel fan-out for ownership, liens, encumbrances, zoning and flood-zone data.
-- Provider routing through Philadelphia OPA, ATTOM and FEMA NFHL.
-- Conditional follow-up based on lien and tax findings.
-- Structured Claude report with missing-data indicators, using selected fields rather than raw provider payloads or credentials.
-- Recorded demo mode, estimated model-cost reservations and monthly live-trace quotas.
-- 229 tests (pytest + respx), a 100% combined coverage gate and offline trajectory evaluation.
+> [!NOTE]
+> The demo uses sample data for three addresses, so the owners and debts it shows are made up. It stops before the report and shows what Claude would be sent. TitleTrace is a research aid, not a title search or legal advice.
+
+## Problem
+
+Before a property changes hands, someone has to check who owns it and which debts are tied to it. Deeds, liens (debts secured by the property), taxes, zoning and flood maps come from different places. When one of them doesn't answer, the blank is easy to mistake for good news.
+
+## Solution
+
+TitleTrace finds the property, then runs five lookups at the same time. When it finds a lien or an unpaid tax, it goes back for the details. Claude then writes the findings up as a report. A lookup that returns an error is listed as failed, not left blank.
+
+## Evaluation
+
+A believable report can still come from the wrong steps, so the steps are tested on their own. Code picks them, not Claude. Every commit runs three sample addresses through [seven checks](eval/trajectory.py). These three matter most:
+
+| Check | Result | What it tells you |
+| --- | ---: | --- |
+| All five lookups ran | 3 of 3 | None of the five was skipped |
+| Follow-ups match the findings | 3 of 3 | It digs further only when there is a lien or an unpaid tax |
+| Right source for the address | 3 of 3 | Philadelphia's owner, deeds and taxes come from the city. Elsewhere they come from ATTOM, a property-data service |
+
+This checks the steps, not the writing. A second set checks the end result, but it needs live keys and has no published results yet.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    A[Parse address] --> B[Fetch parcel]
-    B -->|Error| Z[End]
-    B --> C[Five parallel lookups]
-    C --> D[Determine tax status]
-    D -->|Liens found| E[Fetch lienholder detail]
-    D -->|Tax delinquent| F[Fetch tax claim detail]
-    D -->|Neither| G[Synthesize report]
-    E --> G
-    F --> G
-    G --> Z
+---
+config:
+  flowchart:
+    wrappingWidth: 280
+---
+flowchart TB
+    P["Find the property"] -->|not found| X["Stop, no report"]
+    P --> L["Look up deeds, liens, other claims,<br/>zoning and flood zone at once"]
+    L --> T["Work out tax status"]
+    T -->|lien or unpaid tax| F["Get the details"]
+    T -->|neither| R["Claude writes the report"]
+    F --> R
 ```
 
-Both follow-up branches can run when the data warrants it. The synthesis node requests Claude's `submit_report` tool and validates the result with Pydantic. Recorded mode substitutes transport fixtures and skips the model call, showing the actual assembled prompt instead.
+Claude is sent selected fields, including the address and the names of owners and lienholders. It never sees raw vendor replies or API keys.
 
-| Area | Parcel and owner | Tax status | Other lookups |
-| --- | --- | --- | --- |
-| Philadelphia | OPA | OPA | ATTOM and FEMA |
-| Other PA and NJ | ATTOM | Inferred from ATTOM tax liens | ATTOM and FEMA |
+## Tech stack
 
-**Stack:** Python, LangGraph, Anthropic SDK, FastAPI, Pydantic, httpx, Docker, uv, pytest, respx and optional LangSmith tracing.
+| Layer | Technology | Why |
+| --- | --- | --- |
+| Workflow | LangGraph | Runs the five lookups together, then picks the next step from what they found |
+| Property data | Philadelphia OPA, ATTOM | The city's records are free. ATTOM covers the gaps and the rest of both states |
+| Flood zones | FEMA flood maps | The official source, with no key needed |
+| Report | Claude | Fills in set fields through a tool call, so nothing is picked out of prose |
+| Requests | httpx | One shared connection pool, with a retry when a service is busy |
+| Spending limit | [rolling-cost-cap](https://pypi.org/project/rolling-cost-cap/) | Refuses a model call once the month's $5 allowance is used |
 
-## Run locally
-
-Python 3.12+ and uv 0.13.10+ are required for local development. Copy `.env.example` to `.env` for Docker; supply `ATTOM_API_KEY` and `ANTHROPIC_API_KEY` for live requests. Recorded mode needs no keys.
+## Getting started
 
 ```bash
-cp .env.example .env
-docker compose up --build
+git clone https://github.com/coreystevensdev/titletrace.git
+cd titletrace
+docker compose up --build   # then open http://localhost:8000
 ```
 
-Without Docker, export the keys in your shell for live mode, then run:
+The sample addresses need no API keys. For live lookups, copy `.env.example` to `.env` and add ATTOM and Anthropic keys.
 
-```bash
-uv sync --locked --extra dev
-uv run --frozen uvicorn titletrace.api.main:app --reload
-```
+## Testing
 
-Open [localhost:8000](http://localhost:8000/) or [OpenAPI docs](http://localhost:8000/docs).
-
-| Route | Purpose |
-| --- | --- |
-| `POST /api/trace` | Live trace; accepts JSON with an `address` string |
-| `POST /api/demo/trace` | Live or recorded trace with explicit mode and reason |
-| `GET /health` | Liveness check |
-
-## Testing and evaluation
+All 229 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
 
 ```bash
 uv sync --locked --extra dev
-uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
-uv run --frozen python -m eval.trajectory
+uv run --frozen python -m pytest -m "not integration" --cov   # 229 tests (pytest + respx)
+uv run --frozen python -m eval.trajectory                     # the route checks above
 ```
 
-All 229 tests run without any API keys. CI checks lint, tests, the combined statement-and-branch coverage gate, trajectory evaluation, and README test-count consistency.
+## Known limitations
 
-The offline trajectory harness scores seven workflow properties across three recorded addresses, including fan-out completeness, provider routing and conditional follow-up. It checks graph execution, not elapsed-time concurrency. A separate output harness covers five golden cases; it requires live keys for successful in-scope retrieval and is not a measure of legal title accuracy.
+- Philadelphia's lookups have never been confirmed against a real reply, because the city's server refuses them (HTTP 403 as of December 26, 2026).
+- Outside Philadelphia, unpaid tax is worked out from recorded liens, so a recent debt can be missed.
+- Some gaps still read as "nothing found", such as an error sent with a success code or a flood check with no map coordinates.
+- Hourly limits stop one burst of 30 requests from using up the month's 30 live traces, but a second server process would double those limits.
 
-## Demo and limitations
+[The full list](README-engineering-reference.md#known-limitations) also covers rate limits and tracing.
 
-- Recorded mode covers three sample addresses and returns no fabricated model report.
-- The live routes share an estimated model-cost allowance (default $5/month) and a 30-trace monthly quota. Layered hourly throttles prevent draining the allowance in one burst of 30 requests under the default single-process configuration.
-- Philadelphia's OPA coordinate field assumptions remain unverified against a live response. Outside Philadelphia, tax status is inferred from lien records and may miss delinquency that has not appeared in the provider index.
-- Live ATTOM integration tests are not implemented. Model responses may be incomplete or incorrect; this is a research aid, not a certified title search.
+## Documentation
 
-See the [engineering reference](README-engineering-reference.md) for detailed provider routing, failure handling, rate limits, cost accounting, evaluation and test evidence.
+- [Engineering reference](README-engineering-reference.md): data sources, routes, spending limits and both evaluations
+
+## License
+
+[MIT](LICENSE)
