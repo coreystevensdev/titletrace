@@ -14,7 +14,7 @@ import respx
 
 from titletrace.clients.attom import _ATTOM_BASE
 from titletrace.clients.fema import _FEMA_BASE
-from titletrace.clients.opa import _TAX_ENDPOINT
+from titletrace.clients.opa import _SQL
 from titletrace.graph import (
     _determine_tax_status,
     _fetch_flood_zone,
@@ -124,9 +124,10 @@ async def test_determine_tax_status_no_parcel_is_none():
 async def test_determine_tax_status_survives_an_unreadable_vendor_number():
     """The node catches httpx errors. A ValueError from float("N/A") is not one,
     so before as_float it escaped this handler and ended the whole trace instead
-    of leaving a gap. The Philadelphia branch has to be the one under test: with
-    city unset the predicate routes to ATTOM and OPA is never called, which is
-    how a first pass at this test reported a clean pass against the wrong path.
+    of leaving a gap, and later it left one nobody was told about. The Philadelphia
+    branch has to be the one under test: with city unset the predicate routes to
+    ATTOM and OPA is never called, which is how a first pass at this test reported
+    a clean pass against the wrong path.
     """
     opa_payload = [{"total_due": "N/A", "last_year_paid": "2022"}]
     state = {
@@ -138,17 +139,15 @@ async def test_determine_tax_status_survives_an_unreadable_vendor_number():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=opa_payload))
+        respx.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": opa_payload}))
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
 
-    assert result["tax_status"] is None
+    assert result == {"tax_status": None, "failed_lookups": ["tax status"]}
 
 
 @pytest.mark.asyncio
 async def test_determine_tax_status_philadelphia_uses_opa():
-    from titletrace.clients.opa import _TAX_ENDPOINT
-
     opa_payload = [{"total_due": "1500.00", "last_year_paid": "2022"}]
     state = {
         "city": "Philadelphia", "state": "PA",
@@ -159,7 +158,7 @@ async def test_determine_tax_status_philadelphia_uses_opa():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(200, json=opa_payload))
+        respx.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": opa_payload}))
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
 
@@ -210,6 +209,21 @@ async def test_search_liens_degrades_on_network_error():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    {"property": [None]},
+    {"property": [{"liens": [None]}]},
+])
+async def test_a_null_in_place_of_a_record_is_a_failed_lookup(reply):
+    """It ended the trace. Dropping it instead would report a clean record."""
+    state = {"state": "NJ", "parcel": _parcel()}
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json=reply))
+        async with httpx.AsyncClient() as client:
+            result = await _search_liens(state, client)
+    assert result == {"liens": [], "failed_lookups": ["liens"]}
+
+
+@pytest.mark.asyncio
 async def test_search_encumbrances_degrades_on_500():
     state = {"state": "NJ", "parcel": _parcel()}
     with respx.mock:
@@ -226,7 +240,7 @@ async def test_fetch_zoning_degrades_on_500():
         respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(500, json={}))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
+    assert result == {"zoning": None, "failed_lookups": ["property class"]}
 
 
 @pytest.mark.asyncio
@@ -236,11 +250,16 @@ async def test_fetch_zoning_degrades_on_network_error():
         respx.get(PARCEL_DETAIL_URL).mock(side_effect=httpx.ConnectError("boom"))
         async with httpx.AsyncClient() as client:
             result = await _fetch_zoning(state, client)
-    assert result == {"zoning": None, "failed_lookups": ["zoning"]}
+    assert result == {"zoning": None, "failed_lookups": ["property class"]}
 
 
 @pytest.mark.asyncio
-async def test_determine_tax_status_philadelphia_degrades_on_500():
+@pytest.mark.parametrize("refusal", [
+    httpx.Response(500, json={}),
+    # The city's own answer on 2026-12-27. It stopped publishing who owes tax.
+    httpx.Response(403, json={"error": ["permission denied for table real_estate_tax_delinquencies"]}),
+])
+async def test_a_philadelphia_tax_lookup_that_fails_is_listed_as_failed(refusal):
     state = {
         "city": "Philadelphia", "state": "PA",
         "parcel": ParcelResult(
@@ -250,17 +269,23 @@ async def test_determine_tax_status_philadelphia_degrades_on_500():
         "liens": [],
     }
     with respx.mock:
-        respx.get(_TAX_ENDPOINT).mock(return_value=httpx.Response(500, json={}))
+        respx.get(_SQL).mock(return_value=refusal)
         async with httpx.AsyncClient() as client:
             result = await _determine_tax_status(state, client)
     assert result == {"tax_status": None, "failed_lookups": ["tax status"]}
 
 
 @pytest.mark.asyncio
-async def test_fetch_flood_zone_degrades_on_500():
+@pytest.mark.parametrize("answer", [
+    httpx.Response(500, json={}),
+    # FEMA's own answer to a broken query on 2026-12-27, sent with a 200.
+    httpx.Response(200, json={"error": {"code": 400, "message": "Failed to execute query.", "details": []}}),
+    httpx.Response(200, content=b"null"),
+])
+async def test_a_flood_lookup_that_fails_is_listed_as_failed(answer):
     state = {"parcel": _parcel(latitude=40.2216, longitude=-74.7623)}
     with respx.mock:
-        respx.get(_FEMA_BASE).mock(return_value=httpx.Response(500, json={}))
+        respx.get(_FEMA_BASE).mock(return_value=answer)
         async with httpx.AsyncClient() as client:
             result = await _fetch_flood_zone(state, client)
     assert result == {"flood_zone": None, "failed_lookups": ["flood zone"]}

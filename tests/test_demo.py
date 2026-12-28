@@ -46,7 +46,7 @@ async def test_the_sample_flood_zones_are_femas_own_answers(address, panel, effe
 async def test_the_philadelphia_sample_agrees_with_itself():
     result = await _trace(PHILADELPHIA)
 
-    assert result["zoning"].zoning_code == "CMX-5"
+    assert result["zoning"].zoning_code == "Office Building"
     assert result["zoning"].zoning_description == "Commercial"
     assert [o.owner_name for o in result["ownership_history"]] == [
         "CHESTNUT PARTNERS LP", "1201 CHESTNUT ASSOCIATES",

@@ -55,7 +55,10 @@ _REPORT_TOOL = {
             "encumbrance_count": {"type": "integer"},
             "tax_delinquent": {"type": ["boolean", "null"]},
             "tax_balance_due": {"type": ["number", "null"]},
-            "zoning": {"type": ["string", "null"]},
+            "zoning": {
+                "type": ["string", "null"],
+                "description": "The property class. It is not a zoning code.",
+            },
             "flood_zone": {"type": ["string", "null"]},
             "estimated_title_premium_usd": {"type": ["number", "null"]},
             "findings": {
@@ -83,7 +86,7 @@ _BLANKED = {
     "liens": ("lien_count", "lien_summary"),
     "encumbrances": ("encumbrance_count",),
     "tax status": ("tax_delinquent", "tax_balance_due"),
-    "zoning": ("zoning",),
+    "property class": ("zoning",),
     "flood zone": ("flood_zone",),
 }
 
@@ -118,7 +121,7 @@ def _build_prompt(state: TraceState) -> str:
         f"Tax status: {'delinquent, $' + str(tax.balance_due) if tax and tax.is_delinquent else 'current' if tax else 'unavailable'}"
     )
     sections.append(
-        f"Zoning: {zoning.zoning_code + ' (' + (zoning.zoning_description or '') + ')' if zoning else 'unavailable'}"
+        f"Property class: {zoning.zoning_code + ' (' + (zoning.zoning_description or '') + ')' if zoning else 'unavailable'}"
     )
     sections.append(
         f"Flood zone: {flood.zone_designation + ': ' + flood.zone_description if flood else 'unavailable'}"
@@ -223,7 +226,7 @@ def _estimate(prompt: str) -> float:
 async def _call_model(prompt: str):
     client = _get_client()
     return await client.messages.create(
-        model=os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
+        model=os.environ.get("ANTHROPIC_MODEL") or "claude-sonnet-4-6",
         max_tokens=_MAX_OUTPUT_TOKENS,
         tools=[_REPORT_TOOL],
         tool_choice={"type": "tool", "name": "submit_report"},

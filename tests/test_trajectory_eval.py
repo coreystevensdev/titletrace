@@ -91,7 +91,7 @@ def test_scorer_catches_philadelphia_routed_through_attom():
 
 def test_scorer_accepts_philadelphia_through_opa():
     r = _score(_run(address="1201 Chestnut St, Philadelphia, PA 19107",
-                    calls=[("data.phila.gov", "/resource/x.json")]))
+                    calls=[("phl.carto.com", "/api/v2/sql")]))
     assert r["checks"]["vendor_routing"] is True
 
 

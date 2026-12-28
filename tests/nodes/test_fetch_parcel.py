@@ -3,7 +3,7 @@ import pytest
 import respx
 
 from titletrace.clients.attom import _ATTOM_BASE
-from titletrace.clients.opa import _PARCEL_ENDPOINT
+from titletrace.clients.opa import _SQL
 from titletrace.nodes.fetch_parcel import fetch_parcel
 
 PARCEL_DETAIL_URL = f"{_ATTOM_BASE}/property/detail"
@@ -110,6 +110,23 @@ async def test_attom_500_is_upstream_error(client):
 
 
 @pytest.mark.asyncio
+async def test_attom_429_is_a_limit_not_a_bad_address(client, monkeypatch):
+    """The free tier stops at 200 calls a month. This told people to check an
+    address there was nothing wrong with."""
+    async def no_wait(_):
+        pass
+
+    monkeypatch.setattr("titletrace.clients._base.asyncio.sleep", no_wait)
+    with respx.mock:
+        respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(429, json={}))
+        result = await fetch_parcel(_state("100 Broad St, Trenton, NJ 08608"), client)
+
+    assert "parcel" not in result
+    assert "Parcel not found" not in result["error"]
+    assert "request limit" in result["error"]
+
+
+@pytest.mark.asyncio
 async def test_attom_404_still_reads_as_not_found(client):
     with respx.mock:
         respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(404, json={}))
@@ -164,7 +181,7 @@ async def test_only_philadelphia_itself_is_looked_up_in_philadelphia(client, cit
     street and no town, so it could answer with a Philadelphia house."""
     state = _state(f"12 Kimber St, {city}, PA 17959") | {"state": "PA", "city": city}
     with respx.mock(assert_all_called=False) as vendors:
-        opa = vendors.get(_PARCEL_ENDPOINT).mock(return_value=httpx.Response(200, json=[]))
+        opa = vendors.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": []}))
         vendors.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(200, json={"property": []}))
         await fetch_parcel(state, client)
 

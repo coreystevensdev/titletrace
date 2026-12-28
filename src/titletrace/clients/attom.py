@@ -2,7 +2,7 @@
 
 ATTOM is the primary data spine for non-Philadelphia PA counties and all NJ
 properties. It provides parcel details, deed history, lien data, encumbrances,
-and zoning. Requires an ATTOM_API_KEY from https://api.attomdata.com.
+and the property class. Requires an ATTOM_API_KEY from https://api.attomdata.com.
 
 Free tier limits: 200 API calls/month. All calls include exponential backoff
 on 429 to stay within rate limits.
@@ -15,7 +15,7 @@ import os
 
 import httpx
 
-from titletrace.clients._base import as_float, as_int, get_json
+from titletrace.clients._base import as_float, as_int, get_records
 from titletrace.state import (
     EncumbranceResult,
     LienResult,
@@ -38,19 +38,16 @@ async def _properties(client: httpx.AsyncClient, path: str, params: dict[str, st
     """The records in one ATTOM answer.
 
     "Nothing on record" arrives as a 400 whose body says SuccessWithoutResult,
-    so that one is an empty list. An answer with no property list at all has to
-    fail, because read as empty it would pass for a clean record.
+    so that one is an empty list.
     """
-    url = f"{_ATTOM_BASE}{path}"
     try:
-        data = await get_json(client, url, params=params, headers=_headers())
+        return await get_records(
+            client, f"{_ATTOM_BASE}{path}", "property", params=params, headers=_headers()
+        )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 400 and "SuccessWithoutResult" in exc.response.text:
             return []
         raise
-    if not isinstance(data, dict) or not isinstance(data.get("property"), list):
-        raise httpx.DecodingError(f"no property list from {url}")
-    return data["property"]
 
 
 async def fetch_parcel_attom(
@@ -181,7 +178,7 @@ async def fetch_zoning_attom(
     address1: str,
     address2: str,
 ) -> ZoningResult | None:
-    """Fetch zoning classification from ATTOM."""
+    """ATTOM's property class, which is not a zoning code."""
     props = await _properties(client, "/property/detail", {"address1": address1, "address2": address2})
     if not props:
         return None

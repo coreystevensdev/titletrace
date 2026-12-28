@@ -60,7 +60,11 @@ async def test_panel_dates_arrive_as_epoch_millis_and_become_strings():
 
 
 @pytest.mark.asyncio
-async def test_a_failed_panel_lookup_still_returns_the_zone():
+@pytest.mark.parametrize("answer", [
+    httpx.Response(500, json={"error": "panel layer down"}),
+    httpx.Response(200, content=b"null"),
+])
+async def test_a_failed_panel_lookup_still_returns_the_zone(answer):
     """The zone is the answer people need; the panel is provenance. Losing the
     second call must not discard the first."""
     def handler(request: httpx.Request) -> httpx.Response:
@@ -68,7 +72,7 @@ async def test_a_failed_panel_lookup_still_returns_the_zone():
             return httpx.Response(200, json={"features": [
                 {"attributes": {"FLD_ZONE": "X", "ZONE_SUBTY": ""}}
             ]})
-        return httpx.Response(500, json={"error": "panel layer down"})
+        return answer
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         result = await fetch_flood_zone(client, 40.0449, -75.3878)

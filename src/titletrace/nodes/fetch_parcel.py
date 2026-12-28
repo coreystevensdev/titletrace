@@ -69,6 +69,14 @@ async def fetch_parcel(state: TraceState, client: httpx.AsyncClient) -> dict:
                         "problem, not a bad address. Check the ATTOM_API_KEY."
                     )
                 }
+            if status == 429:
+                logger.error("ATTOM request limit reached for %r", citystate)
+                return {
+                    "error": (
+                        "The request limit for property lookups (ATTOM) has been reached. "
+                        "This is not a bad address. Try again later."
+                    )
+                }
             if status >= 500:
                 logger.error("ATTOM upstream failure status=%d for %r", status, citystate)
                 return {
