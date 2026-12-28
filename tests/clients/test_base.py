@@ -134,3 +134,21 @@ async def test_a_timeout_on_every_attempt_raises_the_timeout_itself(no_backoff):
     # The timeout branch keeps last_exc so the caller sees what actually
     # happened, rather than the generic exhausted-retries RequestError.
     assert route.call_count == _MAX_RETRIES + 1
+
+
+@pytest.mark.asyncio
+async def test_a_vendor_that_goes_silent_is_given_up_on_as_a_timeout(monkeypatch):
+    """Four attempts of thirty seconds each held a whole trace for two minutes."""
+    import asyncio
+
+    import httpx
+
+    from titletrace.clients import _base
+
+    async def silent(request):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(_base, "_LOOKUP_SECONDS", 0.02)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(silent)) as client:
+        with pytest.raises(httpx.TimeoutException, match="vendor.test"):
+            await _base.get_records(client, "https://vendor.test/x", "rows")
