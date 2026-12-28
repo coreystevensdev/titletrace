@@ -45,15 +45,17 @@ from titletrace.clients.attom import (
     fetch_ownership_attom,
     fetch_tax_claim_detail_attom,
     fetch_zoning_attom,
+    is_unpaid_tax,
     search_encumbrances_attom,
     search_liens_attom,
 )
 from titletrace.clients.fema import fetch_flood_zone
 from titletrace.clients.opa import (
+    PARCEL_SOURCE,
     fetch_ownership_history_opa,
     fetch_tax_status_opa,
 )
-from titletrace.nodes.fetch_parcel import _is_philadelphia, fetch_parcel
+from titletrace.nodes.fetch_parcel import _is_philadelphia, _street_and_citystate, fetch_parcel
 from titletrace.nodes.parse_address import parse_address
 from titletrace.nodes.synthesize_report import synthesize_report
 from titletrace.state import TaxStatus, TraceState
@@ -66,12 +68,10 @@ async def _fetch_ownership(state: TraceState, client: httpx.AsyncClient) -> dict
     if not parcel:
         return {"ownership_history": []}
     try:
-        if _is_philadelphia(state):
+        if parcel.source == PARCEL_SOURCE:
             records = await fetch_ownership_history_opa(client, parcel.parcel_id)
         else:
-            street = state["raw_address"].split(",", 1)[0].strip()
-            rest = state["raw_address"].split(",", 1)[1].strip() if "," in state["raw_address"] else ""
-            records = await fetch_ownership_attom(client, street, rest)
+            records = await fetch_ownership_attom(client, *_street_and_citystate(state["raw_address"]))
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_ownership failed for parcel %s: %s", parcel.parcel_id, exc)
         return {"ownership_history": [], "failed_lookups": ["ownership history"]}
@@ -104,17 +104,13 @@ async def _search_encumbrances(state: TraceState, client: httpx.AsyncClient) -> 
 
 async def _fetch_zoning(state: TraceState, client: httpx.AsyncClient) -> dict:
     # ATTOM's property class, for Philadelphia addresses too
-    street = state["raw_address"].split(",", 1)[0].strip()
-    rest = state["raw_address"].split(",", 1)[1].strip() if "," in state["raw_address"] else ""
+    street, rest = _street_and_citystate(state["raw_address"])
     try:
         result = await fetch_zoning_attom(client, street, rest)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:
         logger.warning("fetch_zoning failed for address %r: %s", street, exc)
         return {"zoning": None, "failed_lookups": ["property class"]}
     return {"zoning": result}
-
-
-_TAX_LIEN_TYPE_MARKER = "tax"
 
 
 async def _determine_tax_status(state: TraceState, client: httpx.AsyncClient) -> dict:
@@ -126,14 +122,17 @@ async def _determine_tax_status(state: TraceState, client: httpx.AsyncClient) ->
     200-calls/month free tier.
 
     Philadelphia keeps its existing OPA-based lookup unchanged. Everywhere
-    else, ATTOM has no dedicated delinquency endpoint: a tax lien recorded
-    against the parcel *is* the delinquency signal, so this scans the liens
-    already fetched in parallel rather than calling ATTOM again.
+    else, ATTOM has no dedicated delinquency endpoint: an unpaid tax lien
+    recorded against the parcel *is* the delinquency signal, so this scans the
+    liens already fetched in parallel rather than calling ATTOM again.
     """
     parcel = state.get("parcel")
     if not parcel:
         return {"tax_status": None}
     if _is_philadelphia(state):
+        if parcel.source != PARCEL_SOURCE:
+            # the city files taxes under its own parcel number, and only its own lookup returns one
+            return {"tax_status": None, "failed_lookups": ["tax status"]}
         try:
             status = await fetch_tax_status_opa(client, parcel.parcel_id)
         except (httpx.HTTPStatusError, httpx.RequestError) as exc:
@@ -142,7 +141,9 @@ async def _determine_tax_status(state: TraceState, client: httpx.AsyncClient) ->
         return {"tax_status": status}
     if "liens" in state.get("failed_lookups", []):
         return {"tax_status": None, "failed_lookups": ["tax status"]}
-    tax_liens = [lien for lien in state.get("liens", []) if _TAX_LIEN_TYPE_MARKER in lien.lien_type.lower()]
+    tax_liens = [
+        lien for lien in state.get("liens", []) if is_unpaid_tax(lien.lien_type, lien.status, lien.amount)
+    ]
     if not tax_liens:
         return {"tax_status": TaxStatus(is_delinquent=False, source="ATTOM (derived from lien records)")}
     lien = tax_liens[0]
@@ -157,9 +158,11 @@ async def _determine_tax_status(state: TraceState, client: httpx.AsyncClient) ->
 
 async def _fetch_flood_zone(state: TraceState, client: httpx.AsyncClient) -> dict:
     parcel = state.get("parcel")
-    if not parcel or parcel.latitude is None or parcel.longitude is None:
-        # No resolvable coordinates -- omit the field rather than guess.
+    if not parcel:
         return {"flood_zone": None}
+    if parcel.latitude is None or parcel.longitude is None:
+        # FEMA is asked by map point, so with no point there is nothing to ask.
+        return {"flood_zone": None, "failed_lookups": ["flood zone"]}
     try:
         result = await fetch_flood_zone(client, parcel.latitude, parcel.longitude)
     except (httpx.HTTPStatusError, httpx.RequestError) as exc:

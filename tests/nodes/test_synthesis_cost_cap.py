@@ -331,3 +331,25 @@ async def test_a_blank_model_setting_means_the_default(monkeypatch):
 
     assert asked[0]
     assert asked[1] == asked[0]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_for_one_costly_report_does_not_blame_the_month(monkeypatch):
+    monkeypatch.setenv("TITLETRACE_CALL_CEILING_USD", "0.0001")
+    monkeypatch.setattr(node, "_CAP", node._build_cap(monthly_budget=1.00))
+
+    out = await node.synthesize_report(_state())
+
+    assert "limit for a single report" in out["error"]
+    assert "month" not in out["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_for_an_unusual_cost_does_not_blame_the_month():
+    for _ in range(5):
+        node._CAP.record(0.0001)
+
+    out = await node.synthesize_report(_state())
+
+    assert "recent ones" in out["error"]
+    assert "month" not in out["error"]

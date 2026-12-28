@@ -117,3 +117,21 @@ async def test_a_high_risk_designation_survives_intact():
 
     assert result.zone_designation == "AE"
     assert "with base flood elevation" in result.zone_description
+
+
+@pytest.mark.asyncio
+async def test_a_failed_panel_lookup_does_not_log_where_the_house_is(caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/28/query" in request.url.path:
+            return httpx.Response(200, json={"features": [{"attributes": {
+                "FLD_ZONE": "X", "DFIRM_ID": "34007C",
+            }}]})
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await fetch_flood_zone(client, 39.8914, -75.0376)
+
+    assert "fema_panel_lookup_failed" in caplog.text
+    assert "34007C" in caplog.text
+    assert "39.8914" not in caplog.text
+    assert "75.0376" not in caplog.text

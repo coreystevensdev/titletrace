@@ -12,6 +12,7 @@ from titletrace.clients._base import as_float, as_int, get_records
 from titletrace.state import OwnerRecord, ParcelResult, TaxStatus
 
 _SQL = "https://phl.carto.com/api/v2/sql"
+PARCEL_SOURCE = "Philadelphia OPA"
 
 
 def _quote(text: str) -> str:
@@ -49,7 +50,7 @@ async def fetch_parcel_opa(
         land_use=r.get("category_code_description"),
         latitude=as_float(r.get("lat")),
         longitude=as_float(r.get("lng")),
-        source="Philadelphia OPA",
+        source=PARCEL_SOURCE,
     )
 
 

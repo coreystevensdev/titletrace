@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 _RETRYABLE_STATUS = {429, 503}
 _MAX_RETRIES = 3
 _TIMEOUT = httpx.Timeout(30.0)
+# retries included, so one silent vendor becomes a failed lookup before the trace runs out of time
+_LOOKUP_SECONDS = 40
 
 
 def as_float(value: object) -> float | None:
@@ -108,7 +110,11 @@ async def get_records(
 ) -> list[dict[str, Any]]:
     """The list a vendor sends under `key`. An error can arrive with a 200 and no
     list, and that has to fail, because read as empty it passes for a clean record."""
-    data = await get_json(client, url, params=params, headers=headers)
+    try:
+        async with asyncio.timeout(_LOOKUP_SECONDS):
+            data = await get_json(client, url, params=params, headers=headers)
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(f"no answer from {url} in {_LOOKUP_SECONDS} seconds") from exc
     records = data.get(key) if isinstance(data, dict) else None
     if not isinstance(records, list):
         raise httpx.DecodingError(f"no {key} list from {url}")

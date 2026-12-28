@@ -1,5 +1,5 @@
 from titletrace.nodes.synthesize_report import _build_prompt
-from titletrace.state import LienResult, TaxStatus
+from titletrace.state import LienResult, ParcelResult, TaxStatus
 
 
 def _prompt(**found):
@@ -25,3 +25,10 @@ def test_a_lien_paid_down_to_zero_is_not_an_unknown_amount():
 
     assert "mortgage: $0.0, status=released" in prompt
     assert "mortgage: amount unknown, status=released" in prompt
+
+
+def test_an_owner_nobody_named_is_unknown_not_none():
+    parcel = ParcelResult(parcel_id="1", address="45 Lafayette Ave", city="Haddonfield", state="NJ",
+                          zip_code="08033", source="ATTOM")
+
+    assert "Current owner (from parcel lookup): unknown" in _prompt(parcel=parcel)
