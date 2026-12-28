@@ -1,9 +1,9 @@
 """Sample vendor responses, so the trace runs with no API keys.
 
-ATTOM's free tier is 200 calls a month and Philadelphia's OPA endpoint answers
-403, so a public demo cannot call either and stay up. The parcels, deeds, liens
-and tax balances below were written by hand in each vendor's format. The flood
-zones are FEMA's own answers for the three points, saved on 2026-12-26.
+ATTOM's free tier is 200 calls a month, so a public demo cannot call it and stay
+up. The parcels, deeds, liens and tax balances below were written by hand in each
+vendor's format. The flood zones are FEMA's own answers for the three points,
+saved on 2026-12-26.
 
 They are injected at the transport layer rather than by stubbing the clients,
 which means everything above the socket is the real thing: retry and status
@@ -31,7 +31,7 @@ SAMPLE_ADDRESSES = [
 _PHILADELPHIA, _HADDONFIELD, _WAYNE = SAMPLE_ADDRESSES
 
 _ATTOM = "api.gateway.attomdata.com"
-_OPA = "data.phila.gov"
+_OPA = "phl.carto.com"
 _FEMA = "hazards.fema.gov"
 
 
@@ -56,6 +56,11 @@ def _at(address: str):
     return lambda p: (p.get("address1", "").lower(), p.get("address2", "").lower()) == (street, town)
 
 
+def _in_city(table: str, value: str):
+    """Match a query on one of the city's tables for this quoted value."""
+    return lambda p: f"FROM {table} " in p["q"] and f"'{value}'" in p["q"]
+
+
 _HADDONFIELD_APN = "08-00042-0000-00017"
 _WAYNE_APN = "23-05501-0000-00003"
 
@@ -64,43 +69,38 @@ _WAYNE_APN = "23-05501-0000-00003"
 _SAMPLES: list[tuple[str, str, object, dict]] = [
     # Philadelphia goes through OPA, not ATTOM. OPA is asked for a street with no
     # town, so the street is all there is to match.
-    (_OPA, "/resource/w7rb-qrpr.json",
-     lambda p: p.get("location", "").lower() == "1201 chestnut st", [{
+    (_OPA, "/api/v2/sql", _in_city("opa_properties_public", "1201 CHESTNUT ST"), {"rows": [{
         "parcel_number": "882026000",
         "location": "1201 CHESTNUT ST",
         "owner_1": "CHESTNUT PARTNERS LP",
-        "total_area": "4200",
+        "total_area": 4200,
         "year_built": "1923",
-        "category_code_description": "Commercial",
+        "category_code_description": "OFFICES",
         "zip_code": "19107",
-        "lat": "39.950430",
-        "lng": "-75.161270",
-        "zoning": "CMX-5",
-    }]),
+        "lat": 39.95043,
+        "lng": -75.16127,
+    }]}),
     # Keyed on the parcel, like the real endpoint. Only reachable once the lookup
-    # above succeeds, but leaving it open made the entry look addressless.
-    (_OPA, "/resource/3qem-6v3v.json",
-     lambda p: p.get("parcel_number") == "882026000", [{
-        "parcel_number": "882026000",
-        "total_due": "18422.61",
-        "oldest_year_owed": "2021",
-    }]),
-    (_OPA, "/resource/2upd-bkgb.json",
-     lambda p: p.get("opa_account_num") == "882026000", [
-        {"opa_account_num": "882026000", "grantees": "CHESTNUT PARTNERS LP",
-         "display_date": "2019-06-14T00:00:00.000", "total_consideration": "4150000",
-         "document_type": "DEED"},
-        {"opa_account_num": "882026000", "grantees": "1201 CHESTNUT ASSOCIATES",
-         "display_date": "2006-03-02T00:00:00.000", "total_consideration": "2875000",
-         "document_type": "DEED"},
-    ]),
+    # above succeeds, but leaving it open made the entry look addressless. A live
+    # trace gets a 403 for this table and reports the tax status as a failed lookup.
+    (_OPA, "/api/v2/sql", _in_city("real_estate_tax_delinquencies", "882026000"), {"rows": [{
+        "opa_number": 882026000,
+        "total_due": 18422.61,
+        "oldest_year_owed": 2021,
+    }]}),
+    (_OPA, "/api/v2/sql", _in_city("rtt_summary", "882026000"), {"rows": [
+        {"grantees": "CHESTNUT PARTNERS LP", "display_date": "2019-06-14T10:00:00Z",
+         "total_consideration": 4150000, "document_type": "DEED"},
+        {"grantees": "1201 CHESTNUT ASSOCIATES", "display_date": "2006-03-02T10:00:00Z",
+         "total_consideration": 2875000, "document_type": "DEED"},
+    ]}),
 
-    # Zoning goes to ATTOM by street address even for Philadelphia, so the OPA
-    # parcel above cannot answer it.
+    # The property class comes from ATTOM by street address even for
+    # Philadelphia, so the OPA parcel above cannot answer it.
     (_ATTOM, "/propertyapi/v1.0.0/property/detail",
      _at(_PHILADELPHIA),
      _attom_property("882026000", "1201 Chestnut St", "Philadelphia", "PA", "19107",
-                     "CHESTNUT PARTNERS LP", "4200", "1923", "CMX-5",
+                     "CHESTNUT PARTNERS LP", "4200", "1923", "Office Building",
                      39.950430, -75.161270, prop_class="Commercial")),
 
     # Liens come from ATTOM even for Philadelphia parcels, because OPA does not

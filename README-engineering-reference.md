@@ -1,9 +1,9 @@
 # Detailed engineering reference
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![229 tests](https://img.shields.io/badge/tests-229-brightgreen)
+![273 tests](https://img.shields.io/badge/tests-273-brightgreen)
 
-Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 229 tests (pytest + respx).
+Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 273 tests (pytest + respx).
 
 TitleTrace is a property-record research aid, not a legal title opinion, coverage determination, or substitute for professional title examination.
 
@@ -21,27 +21,27 @@ curl -X POST localhost:8000/api/trace \
 - LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
 - Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
 - Structured report generation via Claude tool calls, with explicit missing-data reporting.
-- Reported 259 tests using pytest and respx; see evaluation and limitations below.
+- Reported 273 tests using pytest and respx; see evaluation and limitations below.
 
 [Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
 
 ## Problem
 
-Property-record research can involve parcel, ownership, lien, tax, zoning and flood-map records. Combining these records is complicated by provider coverage and recording delays.
+Property-record research can involve parcel, ownership, lien, tax and flood-map records. Combining these records is complicated by provider coverage and recording delays.
 
 ## Solution
 
-A LangGraph state machine runs the lookups concurrently. Philadelphia properties route through the free OPA (Office of Property Assessment) and OpenDataPhilly APIs; all other PA and NJ properties use ATTOM Data. Flood zone comes from the FEMA NFHL client, called with the coordinates each parcel lookup now returns: ATTOM's `location.latitude`/`longitude` fields for non-Philadelphia PA and NJ parcels, and OPA's `lat`/`lng` fields for Philadelphia (see Known Limitations for the caveat on that second source). Tax delinquency outside Philadelphia is derived from ATTOM's lien records rather than left unimplemented, because this implementation uses ATTOM lien records rather than a dedicated tax-status endpoint. After the parallel fan-out completes, Claude synthesizes a structured `TraceReport` via forced tool call, with a schema and prompt designed to surface data gaps; model accuracy is not guaranteed.
+A LangGraph state machine runs the lookups concurrently. Philadelphia properties use the city's free SQL API, which serves the parcels from the Office of Property Assessment (OPA) and the recorded deeds; all other PA and NJ properties use ATTOM Data. Flood zone comes from the FEMA NFHL client, called with the coordinates each parcel lookup now returns: ATTOM's `location.latitude`/`longitude` fields for non-Philadelphia PA and NJ parcels, and the city's own map point for the parcel in Philadelphia. Tax delinquency outside Philadelphia is derived from ATTOM's lien records rather than left unimplemented, because this implementation uses ATTOM lien records rather than a dedicated tax-status endpoint. After the parallel fan-out completes, Claude synthesizes a structured `TraceReport` via forced tool call, with a schema and prompt designed to surface data gaps; model accuracy is not guaranteed.
 
 ## Features
 
-![The top of TitleTrace's page after tracing the sample Philadelphia address: the parcel panel, then the five parallel lookups showing two deeds, two open liens, no encumbrances, the zoning code and the flood zone](docs/demo.png)
+![The top of TitleTrace's page after tracing the sample Philadelphia address: the parcel panel, then the five parallel lookups showing two deeds, two open liens, no encumbrances, the property class and the flood zone](docs/demo.png)
 
 The page renders the graph as it ran rather than a summary of it. The parcel lookup has to finish first, because everything after it needs the coordinates and the city that lookup returns. The five sources then go out together. Further down the page, the drill-down panel reports which way the conditional went, in both directions: the trace above found two liens, so it reads `Drill-down ran`, and the lien-clear Haddonfield quick-pick reads `Drill-down skipped`. A branch that says it did not run is more use than a panel that quietly is not there.
 
 The badge under the form reads `sample`, which means the trace ran on the data in `src/titletrace/demo.py` and not on a live call. The sentence beside it says which parts of that data are made up. Live mode requires both keys, available quota, budget and rate-limit capacity. That distinction is the point of the badge, so a screenshot of it is not evidence the deployment can reach ATTOM.
 
-The last panel is the prompt, assembled from the state above it by the same function the live path uses, so what the page shows is what the model gets.
+On sample data the last panel is the prompt, assembled from the state above it by the same function the live path uses, so what the page shows is what the model gets. A live trace adds the report that came back.
 
 | Method | Path | What it does |
 | --- | --- | --- |
@@ -76,9 +76,9 @@ Claude is called only once, in `synthesize_report`, with a forced `submit_report
 
 ### Data source routing
 
-| Coverage | Parcel + Owner | Tax | Liens | Zoning | Flood Zone |
+| Coverage | Parcel + Owner | Tax | Liens | Property class | Flood Zone |
 |---|---|---|---|---|---|
-| Philadelphia | OPA (free) | OPA (free) | ATTOM | ATTOM | FEMA NFHL, via OPA coordinates (unverified, see Known Limitations) |
+| Philadelphia | OPA (free) | OPA (free), refused on live lookups (see Known Limitations) | ATTOM | ATTOM | FEMA NFHL, via OPA coordinates |
 | PA (non-Philly) | ATTOM | derived from ATTOM lien records | ATTOM | ATTOM | FEMA NFHL, via ATTOM coordinates |
 | NJ | ATTOM | derived from ATTOM lien records | ATTOM | ATTOM | FEMA NFHL, via ATTOM coordinates |
 
@@ -90,8 +90,8 @@ Claude is called only once, in `synthesize_report`, with a forced `submit_report
 | LLM | Claude via Anthropic SDK | Forced tool choice requests `submit_report`; missing tool output is handled as an error; prompt carries extracted fields, not raw vendor payloads or credentials |
 | API | FastAPI + uvicorn | Async-native, Pydantic schema validation, auto-generated OpenAPI docs |
 | HTTP | httpx.AsyncClient | Single shared connection pool across all 5 concurrent lookups; 30s timeout + exponential backoff on 429/503 |
-| Data (Philadelphia) | OPA + OpenDataPhilly | Public Socrata endpoints used without an API key |
-| Data (PA/NJ) | ATTOM Data API | Single vendor covering parcel, ownership, liens, encumbrances, and zoning across PA and NJ |
+| Data (Philadelphia) | OPA + OpenDataPhilly | Public SQL API (`phl.carto.com`) used without an API key |
+| Data (PA/NJ) | ATTOM Data API | Single vendor covering parcel, ownership, liens, encumbrances, and property class across PA and NJ |
 | Flood zone | FEMA NFHL ArcGIS REST | Public endpoint, no key, authoritative FIRM panel designation. Queried with the coordinates returned by whichever parcel lookup ran (ATTOM or OPA) |
 | Tests | pytest + respx | respx intercepts httpx at the client level so all API calls are mocked without touching the network |
 | Packaging | hatchling | PEP 517 build; locked dependencies via uv |
@@ -124,7 +124,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 ```
 
-All 259 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
+All 273 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -199,8 +199,14 @@ Spend is guarded by [rolling-cost-cap](https://pypi.org/project/rolling-cost-cap
 | `TITLETRACE_MONTHLY_BUDGET_USD` | `5.00` | Monthly estimated-cost allowance; exhausted allowance normally switches the demo to sample data. |
 | `TITLETRACE_CALL_CEILING_USD` | `0.25` | Refuses any single call estimated above this. |
 | `TITLETRACE_LIVE_TRACES_PER_MONTH` | `30` | Limits live requests separately from estimated model spend. |
+| `TITLETRACE_TRACES_PER_HOUR` | `20` | Live traces an hour across everyone. |
+| `TITLETRACE_TRACES_PER_NETWORK_PER_HOUR` | `10` | The same for one network, a /24 or an IPv6 /48. |
+| `TITLETRACE_TRACES_PER_IP_PER_HOUR` | `5` | The same for one address, or an IPv6 /64. |
 | `TITLETRACE_SPEND_LEDGER` | `/tmp/titletrace-spend.json` | Where the month's spend is kept across restarts. |
 | `TITLETRACE_QUOTA_LEDGER` | `/tmp/titletrace-quota.json` | Where the live-trace count is kept across restarts. |
+| `ANTHROPIC_MODEL` | blank, for the model set in `synthesize_report.py` | Which model writes the report. The estimate always uses $3 and $15 per million input and output tokens, so a pricier model spends faster than the budget counts. |
+
+Compose passes all of these and keeps both ledgers in `/state`, on a named volume that outlives the container. `docker compose down -v` deletes that volume, and the month's count with it.
 
 Three things make that number mean something.
 
@@ -216,13 +222,15 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 
 ## Known Limitations
 
-- Live Philadelphia traces are incomplete. `data.phila.gov` returned HTTP 403 while this was being built and still refused every request on December 26, 2026. The parcel falls back to ATTOM, and ownership history and tax status land in `failed_lookups`. OPA's `lat`/`lng` field names have never been confirmed against a live response for the same reason. The city now serves these records through a SQL endpoint at `phl.carto.com`, which this client does not use yet. Non-Philadelphia coordinates come from ATTOM's `location.latitude`/`longitude` fields, which are documented and confirmed working.
+- Live Philadelphia traces have no tax status. The city's API refuses its table of unpaid balances (`real_estate_tax_delinquencies` answered HTTP 403 on December 27, 2026) and publishes tax balances only as totals by ZIP code, council district and census tract. So `tax status` lands in `failed_lookups` on every live trace there. The Philadelphia balance in the sample is made up, and a live trace can't show one.
+- Philadelphia parcels are matched on the street address alone. A condo building is one address with many accounts, and 4,172 addresses in the city's table held more than one on December 27, 2026. The lookup takes the first account the city returns, so the owner and deeds shown can belong to a different unit.
+- The Philadelphia deed list leaves out anything filed as `MISCELLANEOUS DEED` or `DEED MISCELLANEOUS`. The city files changes to mortgages under those names, and listing them would show a lender's paperwork as a new owner. A real transfer filed that way is missed.
 - Non-Philadelphia tax delinquency is inferred from a recorded ATTOM tax lien rather than a dedicated tax-status field, because this implementation does not query a dedicated tax-status endpoint. A lien can take time to reach ATTOM's `/alllien/detail` index after a county records it, so a property can be delinquent at the tax office before this lookup reflects it, the same recording-lag gap `fetch_tax_claim_detail_attom` already documents for its own lien-detail lookup.
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, leaves its slice of the state empty and adds its name to `failed_lookups`. That list keeps an empty result from reading as a clean record. The page shows the lookup as failed, tax status isn't derived from a lien list that never arrived, and the report gets the failure in `data_gaps`, nothing claimed for that lookup, and never `full` confidence, whatever the model wrote. ATTOM's "nothing on record" answer is a 400, so the client reads that one as empty and treats any other odd answer as a failure.
-- That covers failures the status code gives away, plus any OPA reply that is not a list of rows. A 200 that carries an error can still get through elsewhere: a FEMA error body comes back as no flood zone, and an ATTOM property with no `liens` key comes back as no liens, both with `failed_lookups` empty.
+- That covers failures the status code gives away, and a reply that arrives with a 200 but has no list of records in it, or a null where a record should be. Two gaps still get through with `failed_lookups` empty: an ATTOM property with no `liens` key comes back as no liens, and a parcel with no coordinates comes back as no flood zone.
 - Three call sites hit ATTOM's `/alllien/detail` per trace: the shared lien fetch, `fetch_lienholder_details_attom`, and `fetch_tax_claim_detail_attom`. It was four until `_inflight_lien_fetches` keyed an `asyncio.Task` by `(apn, state)`, so `search_liens_attom` and `search_encumbrances_attom` now await one in-flight request instead of two. Collapsing the remaining three would need the drill-downs to read from the first fetch's result rather than re-querying for richer fields.
 - The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. Near a county line layer 3 returns the neighbouring counties' sheets too, in no useful order, so the panel shown is the one whose `DFIRM_ID` matches the zone's, and no match means no panel. The FEMA client needs no key, but a panel-layer failure drops the provenance while keeping the zone.
 - Neither trace route requires a credential. Rate limiting is three widening tiers, because one limit cannot do the job: `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5) per address, or per /64 for IPv6 since one customer is routinely handed a whole /64; `TITLETRACE_TRACES_PER_NETWORK_PER_HOUR` (default 10) per /24 or /48; and `TITLETRACE_TRACES_PER_HOUR` (default 20) across everyone. A limit keyed on an address cannot bound a caller who has more than one, so each tier prices the rotation the one below it allows. The network limit is deliberately lower than the global one, and that gap is the reservation: a caller flooding from a single network holds at most half the shared window, so they cannot starve everyone else of live mode, which one shared counter would have let them do. All three feed the monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), which is the separate monthly request cap persisted to disk. None of this stops a real botnet; it raises draining the month from one burst of 30 requests to hours. The throttles are in-process and per-worker, so a second Uvicorn worker doubles the effective rates, and the key set is capped at 4096 with shared overflow buckets past it, since a sweep reclaims only buckets that have gone stale. An IPv4-mapped IPv6 address is treated as the IPv4 it carries, since prefix grouping would otherwise file every mapped caller under `::/64`. The deprecated IPv4-compatible form (`::a.b.c.d`) still groups under `::/64`, which nothing emits and which over-throttles rather than under-throttles. Keys come from the last `X-Forwarded-For` entry, the one Caddy appends, because earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.
-- The original quota calculation assumes a 200-call monthly ATTOM allowance; verify current provider terms separately. A worst-case non-Philadelphia trace makes 6 ATTOM calls (parcel, ownership, one coalesced lien fetch, zoning, lienholder detail, tax-claim detail), because `_route_after_fanin` queues both drill-downs when liens exist and the parcel is delinquent. That is about 33 traces/month at that assumed allowance before retries or additional calls; actual provider limits may differ.
+- The original quota calculation assumes a 200-call monthly ATTOM allowance; verify current provider terms separately. A worst-case non-Philadelphia trace makes 6 ATTOM calls (parcel, ownership, one coalesced lien fetch, property class, lienholder detail, tax-claim detail), because `_route_after_fanin` queues both drill-downs when liens exist and the parcel is delinquent. That is about 33 traces/month at that assumed allowance before retries or additional calls; actual provider limits may differ.
 - The parallel nodes write distinct state keys, with one exception. `failed_lookups` carries an `operator.add` reducer, so several lookups failing in the same step all land in the list. No other key has a reducer; do not assume simultaneous writes to one resolve by last-write-wins.
 - LangSmith tracing requires `LANGSMITH_API_KEY` and `LANGCHAIN_TRACING_V2=true`. Without it, traces are not persisted.

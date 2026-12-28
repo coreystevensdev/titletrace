@@ -60,7 +60,7 @@ DRILL_DOWN = {"fetch_lienholder_detail", "fetch_tax_claim_detail"}
 DECLARED = {"parse_address", "fetch_parcel", "determine_tax_status",
             "synthesize_report"} | FAN_OUT | DRILL_DOWN
 
-_OPA_HOST = "data.phila.gov"
+_OPA_HOST = "phl.carto.com"
 _ATTOM_HOST = "api.gateway.attomdata.com"
 
 

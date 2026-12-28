@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from titletrace.clients._base import get_json
+from titletrace.clients._base import get_records
 from titletrace.state import FloodZoneResult
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ async def _fetch_panel(
     the point, in no useful order. The right one shares the zone's DFIRM_ID.
     """
     try:
-        data = await get_json(client, _PANEL_BASE, params={
+        features = await get_records(client, _PANEL_BASE, "features", params={
             "geometry": f"{lon},{lat}",
             "geometryType": "esriGeometryPoint",
             "spatialRel": "esriSpatialRelIntersects",
@@ -89,7 +89,7 @@ async def _fetch_panel(
     except Exception:
         logger.warning("fema_panel_lookup_failed lat=%s lon=%s", lat, lon)
         return {}
-    panels = [feature.get("attributes", {}) for feature in data.get("features", [])]
+    panels = [feature.get("attributes", {}) for feature in features]
     return next((p for p in panels if p.get("DFIRM_ID") == study), {})
 
 
@@ -111,8 +111,7 @@ async def fetch_flood_zone(
         "returnGeometry": "false",
         "f": "json",
     }
-    data = await get_json(client, _FEMA_BASE, params=params)
-    features = data.get("features", [])
+    features = await get_records(client, _FEMA_BASE, "features", params=params)
     if not features:
         return None
     attrs = features[0].get("attributes", {})

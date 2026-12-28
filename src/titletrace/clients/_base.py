@@ -33,8 +33,8 @@ def as_float(value: object) -> float | None:
     if value is None or value == "":
         return None
     try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        return float(str(value).replace("$", "").replace(",", ""))
+    except ValueError:
         logger.warning("unparseable_vendor_number value=%r", value)
         return None
 
@@ -47,10 +47,13 @@ def as_int(value: object) -> int | None:
 
 def _without_nulls(value):
     """Drop null fields, so one reads like a field that was never sent. The clients
-    use .get(key, default), and that hands a null straight back."""
+    use .get(key, default), and that hands a null straight back. A null where a
+    whole record should be is refused, since a dropped record reads as none on file."""
     if isinstance(value, dict):
         return {k: _without_nulls(v) for k, v in value.items() if v is not None}
     if isinstance(value, list):
+        if None in value:
+            raise ValueError("a null in place of a record")
         return [_without_nulls(v) for v in value]
     return value
 
@@ -84,7 +87,7 @@ async def get_json(
             try:
                 return _without_nulls(resp.json())
             except ValueError as exc:
-                raise httpx.DecodingError(f"not JSON from {url}", request=resp.request) from exc
+                raise httpx.DecodingError(f"unreadable reply from {url}: {exc}", request=resp.request) from exc
         except httpx.TimeoutException as exc:
             last_exc = exc
             if attempt < _MAX_RETRIES:
@@ -93,3 +96,20 @@ async def get_json(
                 delay *= 2
             continue
     raise last_exc or httpx.RequestError(f"exhausted retries for {url}")
+
+
+async def get_records(
+    client: httpx.AsyncClient,
+    url: str,
+    key: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """The list a vendor sends under `key`. An error can arrive with a 200 and no
+    list, and that has to fail, because read as empty it passes for a clean record."""
+    data = await get_json(client, url, params=params, headers=headers)
+    records = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        raise httpx.DecodingError(f"no {key} list from {url}")
+    return records

@@ -278,7 +278,7 @@ footer a { color: var(--accent); }
 <header>
   <div class="brandline">
     <h1>Title<span class="mark">Trace</span></h1>
-    <span class="tag">PA &amp; NJ · parcel, deeds, liens, zoning, flood</span>
+    <span class="tag">PA &amp; NJ · parcel, deeds, liens, flood</span>
   </div>
   <p class="lede">
     Give it a street address and it assembles what the public record says about the property:
@@ -381,7 +381,7 @@ function render(d) {
       ${tally("ownership history", "Transfers", owners.length, "", "deeds on record", "none found")}
       ${tally("liens", "Liens", liens.length, "has", "open claims", "none recorded")}
       ${tally("encumbrances", "Encumbrances", encs.length, "has", "easements, covenants", "none recorded")}
-      ${cell("", "Zoning", zoning ? zoning.zoning_code : "n/a", zoning ? zoning.zoning_description : why("zoning"))}
+      ${cell("", "Property class", zoning ? zoning.zoning_code : "n/a", zoning ? zoning.zoning_description : why("property class"))}
       ${cell("flood", "Flood zone", fz ? fz.zone_designation : "n/a", fz ? fz.zone_description : why("flood zone"))}
     </div>`
   ));
@@ -441,11 +441,25 @@ function render(d) {
     !drilled
   ));
 
+  const report = d.report;
   if (d.prompt) {
     out.push(step(
-      "What the model would receive",
+      report ? "What the model received" : "What the model would receive",
       "Assembled from the state above by the same function the live path uses.",
       `<div class="panel"><pre class="prompt">${esc(d.prompt)}</pre></div>`
+    ));
+  }
+
+  if (report) {
+    out.push(step(
+      "The report",
+      "Written by the model from the prompt above.",
+      `<div class="panel">${facts([
+        ...report.findings.map((f) => ["Finding", f]),
+        ["Liens", report.lien_summary],
+        ...report.data_gaps.map((g) => ["Gap", g]),
+        ["Confidence", report.confidence],
+      ])}</div>`
     ));
   }
 

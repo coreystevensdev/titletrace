@@ -15,13 +15,14 @@ def test_absent_reads_as_none(value):
 
 @pytest.mark.parametrize(
     "value,expected",
-    [("1500.00", 1500.0), ("0", 0.0), (1500, 1500.0), (1500.5, 1500.5), ("-12.5", -12.5)],
+    [("1500.00", 1500.0), ("0", 0.0), (1500, 1500.0), (1500.5, 1500.5), ("-12.5", -12.5),
+     ("$4,500.75", 4500.75)],
 )
 def test_parses_the_numbers_vendors_actually_send(value, expected):
     assert as_float(value) == expected
 
 
-@pytest.mark.parametrize("value", ["N/A", "n/a", "-", "unknown", "1,500.00", [], {}])
+@pytest.mark.parametrize("value", ["N/A", "n/a", "-", "unknown", [], {}])
 def test_unreadable_reads_as_none_rather_than_raising(value):
     """A bare float() raises ValueError here, which is not an httpx error, so it
     escapes the per-node handlers and takes the whole trace down."""

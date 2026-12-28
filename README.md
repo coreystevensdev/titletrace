@@ -1,7 +1,7 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![259 tests](https://img.shields.io/badge/tests-259-brightgreen)
+![273 tests](https://img.shields.io/badge/tests-273-brightgreen)
 
 Give TitleTrace a Pennsylvania or New Jersey address and it gathers the property's public records in one place: who owns it, who has a claim on it and whether it is in a flood zone.
 
@@ -9,14 +9,14 @@ Give TitleTrace a Pennsylvania or New Jersey address and it gathers the property
 
 Built with Python, LangGraph, FastAPI, Claude, Pydantic and httpx.
 
-![TitleTrace's result for a sample Philadelphia address. The owner and lot details come first, then five lookups side by side: two deeds, two open liens, no other claims, the zoning code and the flood zone.](docs/demo.png)
+![TitleTrace's result for a sample Philadelphia address. The owner and lot details come first, then five lookups side by side: two deeds, two open liens, no other claims, the property class and the flood zone.](docs/demo.png)
 
 > [!NOTE]
 > The demo uses sample data for three addresses, so the owners and debts it shows are made up. It stops before the report and shows what Claude would be sent. TitleTrace is a research aid, not a title search or legal advice.
 
 ## Problem
 
-Before a property changes hands, someone has to check who owns it and which debts are tied to it. Deeds, liens (debts secured by the property), taxes, zoning and flood maps come from different places. When one of them doesn't answer, the blank is easy to mistake for good news.
+Before a property changes hands, someone has to check who owns it and which debts are tied to it. Deeds, liens (debts secured by the property), taxes and flood maps come from different places. When one of them doesn't answer, the blank is easy to mistake for good news.
 
 ## Solution
 
@@ -44,7 +44,7 @@ config:
 ---
 flowchart TB
     P["Find the property"] -->|not found| X["Stop, no report"]
-    P --> L["Look up deeds, liens, other claims,<br/>zoning and flood zone at once"]
+    P --> L["Look up deeds, liens, other claims,<br/>property class and flood zone at once"]
     L --> T["Work out tax status"]
     T -->|lien or unpaid tax| F["Get the details"]
     T -->|neither| R["Claude writes the report"]
@@ -76,19 +76,20 @@ The sample addresses need no API keys. For live lookups, copy `.env.example` to 
 
 ## Testing
 
-All 259 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
+All 273 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
 
 ```bash
 uv sync --locked --extra dev
-uv run --frozen python -m pytest -m "not integration" --cov   # 259 tests (pytest + respx)
+uv run --frozen python -m pytest -m "not integration" --cov   # 273 tests (pytest + respx)
 uv run --frozen python -m eval.trajectory                     # the route checks above
 ```
 
 ## Known limitations
 
-- Live lookups list Philadelphia's deeds and taxes as failed, because the city's server refuses every request (HTTP 403 as of December 26, 2026).
+- Live lookups list Philadelphia's property taxes as failed, because the city shares balances only as area totals.
+- A Philadelphia condo building shows one unit's owner, because its units share a street address.
 - Outside Philadelphia, unpaid tax is worked out from recorded liens, so a recent debt can be missed.
-- Some gaps still read as "nothing found", such as an error sent with a success code or a flood check with no map coordinates.
+- Some gaps still read as "nothing found", such as a flood check with no map coordinates.
 - Hourly limits stop one burst of 30 requests from using up the month's 30 live traces, but a second server process would double those limits.
 
 [The full list](README-engineering-reference.md#known-limitations) also covers rate limits and tracing.
