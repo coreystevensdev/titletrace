@@ -112,7 +112,7 @@ def _build_prompt(state: TraceState) -> str:
     sections = [
         f"Address: {state['raw_address']}",
         f"Parcel ID: {parcel.parcel_id if parcel else 'not found'}",
-        f"Current owner (from parcel lookup): {parcel.owner_name if parcel else 'unknown'}",
+        f"Current owner (from parcel lookup): {(parcel and parcel.owner_name) or 'unknown'}",
         f"Ownership history records: {_count('ownership history', ownership, failed)}",
         f"Liens found: {_count('liens', liens, failed)}",
     ]
@@ -238,6 +238,13 @@ async def _call_model(prompt: str):
     )
 
 
+_REFUSALS = {
+    "monthly-budget": "this deployment's monthly model budget is spent",
+    "absolute-ceiling": "it would cost more than the limit for a single report",
+    "rolling-median": "it would cost far more than recent ones",
+}
+
+
 async def synthesize_report(state: TraceState) -> dict:
     if state.get("error"):
         return {}
@@ -257,7 +264,7 @@ async def synthesize_report(state: TraceState) -> dict:
                 verdict.trip, verdict.observed, verdict.monthly_spend,
             )
             return {"error": (
-                "Report generation is paused: this deployment's monthly model budget is spent. "
+                f"No report was written, because {_REFUSALS[verdict.trip]}. "
                 "The property data was still gathered."
             )}
         _CAP.record(estimate)

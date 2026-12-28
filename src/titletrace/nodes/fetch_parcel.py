@@ -13,6 +13,7 @@ import httpx
 
 from titletrace.clients.attom import fetch_parcel_attom
 from titletrace.clients.opa import fetch_parcel_opa
+from titletrace.nodes.parse_address import _STATE_RE
 from titletrace.state import TraceState
 
 logger = logging.getLogger(__name__)
@@ -26,11 +27,12 @@ def _is_philadelphia(state: TraceState) -> bool:
 
 
 def _street_and_citystate(raw_address: str) -> tuple[str, str]:
-    """Split '123 Main St, Philadelphia, PA 19103' into ('123 Main St', 'Philadelphia, PA 19103')."""
-    parts = raw_address.split(",", 1)
-    street = parts[0].strip()
-    rest = parts[1].strip() if len(parts) > 1 else ""
-    return street, rest
+    """Split '12 Oak St, Apt 2, Wayne, PA 19087' into ('12 Oak St Apt 2', 'Wayne, PA 19087').
+
+    Only for an address parse_address has accepted, since both look for the same city."""
+    place = _STATE_RE.search(raw_address)
+    street = " ".join(part.strip() for part in raw_address[:place.start()].split(","))
+    return street, raw_address[place.start("city"):].strip()
 
 
 async def fetch_parcel(state: TraceState, client: httpx.AsyncClient) -> dict:
@@ -42,7 +44,8 @@ async def fetch_parcel(state: TraceState, client: httpx.AsyncClient) -> dict:
 
     parcel = None
     if is_philly:
-        street, _ = _street_and_citystate(raw)
+        # no unit here: the city's street column doesn't have one
+        street = raw.split(",", 1)[0].strip()
         # Wrapped, where it was not. OPA raising here used to be impossible in
         # the demo because its sample matched every address, so it answered any
         # Philadelphia question with the one parcel it had.

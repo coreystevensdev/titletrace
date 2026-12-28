@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 
 import httpx
 
@@ -91,30 +92,80 @@ async def fetch_parcel_attom(
     )
 
 
+# A new mortgage sits in the same history as the sales, and it isn't a new owner.
+_LOANS = {"stand alone finance", "mortgage"}
+
+
+def _deeds(prop: dict) -> list[OwnerRecord]:
+    """The sales of one property, sent as a list or as one flat sale.
+
+    No live answer has been checked. The list, with a buyer and an amount on each
+    sale, is the shape in the ATTOM answers other developers have published.
+    """
+    history = prop.get("salehistory")
+    if isinstance(history, list):
+        # the owner beside the list is today's, so it can't stand in for a missing buyer
+        sales = [(sale.get("buyername", "Unknown"), sale) for sale in history]
+    else:
+        owner = prop.get("owner", {}).get("owner1", {}).get("fullname", "Unknown")
+        sales = [(owner, prop.get("sale", {}))]
+
+    deeds = []
+    for buyer, sale in sales:
+        amount = sale.get("amount", sale)
+        kinds = [amount.get("saledoctype"), amount.get("saletranstype"), amount.get("transtype")]
+        if any(str(kind).lower() in _LOANS for kind in kinds):
+            continue
+        date = sale.get("saletransdate") or sale.get("salesearchdate")
+        if not date:
+            raise httpx.DecodingError("no dated sale in ATTOM's answer")
+        deeds.append(
+            OwnerRecord(
+                owner_name=buyer,
+                sale_date=date,
+                sale_price=as_float(amount.get("saleamt")),
+                document_type=next(filter(None, kinds), None),
+                source="ATTOM",
+            )
+        )
+    return deeds
+
+
+def _date_parts(date: str) -> list[int]:
+    # published answers have both 2016-5-18 and 2025-02-11, which sort wrongly as text
+    return [int(part) for part in re.findall(r"\d+", date)]
+
+
 async def fetch_ownership_attom(
     client: httpx.AsyncClient,
     address1: str,
     address2: str,
     limit: int = 10,
 ) -> list[OwnerRecord]:
-    """Fetch deed/sale transfer history from ATTOM."""
+    """Fetch deed/sale transfer history from ATTOM, newest first."""
     props = await _properties(client, "/saleshistory/basichistory", {"address1": address1, "address2": address2})
-    records = []
-    for sale in props[:limit]:
-        s = sale.get("sale", {})
-        records.append(
-            OwnerRecord(
-                owner_name=sale.get("owner", {}).get("owner1", {}).get("fullname", "Unknown"),
-                sale_date=s.get("saletransdate"),
-                sale_price=as_float(s.get("saleamt")),
-                document_type=s.get("transtype"),
-                source="ATTOM",
-            )
-        )
-    return records
+    if props and "salehistory" in props[0]:
+        # a list is one property's whole history, so a second property is a different home
+        props = props[:1]
+    deeds = [deed for prop in props for deed in _deeds(prop)]
+    deeds.sort(key=lambda deed: _date_parts(deed.sale_date), reverse=True)
+    return deeds[:limit]
 
 
 _ENCUMBRANCE_LIEN_TYPE = "encumbrance"
+
+# Whole statuses only: "partially released" and "unpaid" still mean money is owed.
+_SETTLED = {"released", "satisfied", "paid", "paid in full", "discharged", "cancelled", "canceled", "closed"}
+
+
+def is_unpaid_tax(lien_type: str, status: str, amount: float | None) -> bool:
+    """A lien with no amount or no status counts as owed, since nothing says it was paid."""
+    return "tax" in lien_type.lower() and status.strip().lower() not in _SETTLED and amount != 0
+
+
+def _lien_type(lien: dict) -> str:
+    return str(lien.get("lientype", "unknown"))
+
 
 # search_liens_attom and search_encumbrances_attom both read /alllien/detail
 # and only differ in which lienType they keep, so they share one in-flight
@@ -149,7 +200,8 @@ async def _fetch_lien_items_attom(client: httpx.AsyncClient, apn: str, state: st
         task = asyncio.ensure_future(_get_lien_items(client, apn, state))
         _inflight_lien_fetches[key] = task
         task.add_done_callback(lambda _: _inflight_lien_fetches.pop(key, None))
-    return await task
+    # shielded, because a trace that runs out of time would cancel it for the others waiting
+    return await asyncio.shield(task)
 
 
 async def search_liens_attom(
@@ -161,7 +213,7 @@ async def search_liens_attom(
     items = await _fetch_lien_items_attom(client, apn, state)
     return [
         LienResult(
-            lien_type=lien.get("lientype", "unknown"),
+            lien_type=_lien_type(lien),
             amount=as_float(lien.get("lienamt")),
             recorded_date=lien.get("recordingdate"),
             lienholder=lien.get("lienholdername"),
@@ -169,7 +221,7 @@ async def search_liens_attom(
             source="ATTOM",
         )
         for lien in items
-        if lien.get("lientype", "").lower() != _ENCUMBRANCE_LIEN_TYPE
+        if _lien_type(lien).lower() != _ENCUMBRANCE_LIEN_TYPE
     ]
 
 
@@ -182,13 +234,13 @@ async def search_encumbrances_attom(
     items = await _fetch_lien_items_attom(client, apn, state)
     return [
         EncumbranceResult(
-            encumbrance_type=enc.get("lientype", "unknown"),
+            encumbrance_type=_lien_type(enc),
             description=enc.get("liencomment"),
             recorded_date=enc.get("recordingdate"),
             source="ATTOM",
         )
         for enc in items
-        if enc.get("lientype", "").lower() == _ENCUMBRANCE_LIEN_TYPE
+        if _lien_type(enc).lower() == _ENCUMBRANCE_LIEN_TYPE
     ]
 
 
@@ -223,11 +275,11 @@ async def fetch_lienholder_details_attom(
     details: list[LienholderDetail] = []
     for item in props:
         for lien in _liens(item):
-            if lien.get("lientype", "").lower() == _ENCUMBRANCE_LIEN_TYPE:
+            if _lien_type(lien).lower() == _ENCUMBRANCE_LIEN_TYPE:
                 continue
             details.append(
                 LienholderDetail(
-                    lien_type=lien.get("lientype", "unknown"),
+                    lien_type=_lien_type(lien),
                     lienholder_name=lien.get("lienholdername"),
                     lienholder_address=lien.get("lienholderaddr"),
                     ucc_filing_number=lien.get("uccfilenum"),
@@ -242,19 +294,22 @@ async def fetch_tax_claim_detail_attom(
     apn: str,
     state: str,
 ) -> TaxClaimDetail | None:
-    """Fetch tax lien claim detail from ATTOM; filters to taxlien type, returns first match."""
+    """Fetch tax lien claim detail from ATTOM; returns the first one still owed."""
     # Called only after determine_tax_status confirmed delinquency. An empty response means
     # the lien is not yet recorded in ATTOM due to county recording lag.
     props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state, "lienType": "taxlien"})
     for item in props:
         for lien in _liens(item):
+            amount = as_float(lien.get("lienamt"))
+            if not is_unpaid_tax(_lien_type(lien), str(lien.get("lienstatus", "unknown")), amount):
+                continue
             claim_year: int | None = None
             raw_year = lien.get("taxyear") or lien.get("recordingdate", "")
             if raw_year:
                 claim_year = as_int(str(raw_year)[:4])
             return TaxClaimDetail(
                 claim_year=claim_year,
-                amount=as_float(lien.get("lienamt")),
+                amount=amount,
                 lienholder=lien.get("lienholdername"),
                 status=lien.get("lienstatus"),
                 source="ATTOM",

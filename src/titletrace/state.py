@@ -13,10 +13,15 @@ from typing import Annotated
 
 from typing_extensions import TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class ParcelResult(BaseModel):
+class VendorRecord(BaseModel):
+    # a vendor's 40213 where a name belongs raised, and that ended the whole trace
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+
+
+class ParcelResult(VendorRecord):
     parcel_id: str
     address: str
     city: str
@@ -31,7 +36,7 @@ class ParcelResult(BaseModel):
     source: str
 
 
-class OwnerRecord(BaseModel):
+class OwnerRecord(VendorRecord):
     owner_name: str
     sale_date: str | None = None
     sale_price: float | None = None
@@ -39,7 +44,7 @@ class OwnerRecord(BaseModel):
     source: str
 
 
-class LienResult(BaseModel):
+class LienResult(VendorRecord):
     lien_type: str
     amount: float | None = None
     recorded_date: str | None = None
@@ -48,14 +53,14 @@ class LienResult(BaseModel):
     source: str
 
 
-class EncumbranceResult(BaseModel):
+class EncumbranceResult(VendorRecord):
     encumbrance_type: str
     description: str | None = None
     recorded_date: str | None = None
     source: str
 
 
-class ZoningResult(BaseModel):
+class ZoningResult(VendorRecord):
     # ATTOM's property class. The zoning names stay because the API already returns them.
     zoning_code: str
     zoning_description: str | None = None
@@ -63,14 +68,14 @@ class ZoningResult(BaseModel):
     source: str
 
 
-class TaxStatus(BaseModel):
+class TaxStatus(VendorRecord):
     is_delinquent: bool
     balance_due: float | None = None
     last_paid_year: int | None = None
     source: str
 
 
-class TaxClaimDetail(BaseModel):
+class TaxClaimDetail(VendorRecord):
     claim_year: int | None = None
     amount: float | None = None
     lienholder: str | None = None
@@ -78,7 +83,7 @@ class TaxClaimDetail(BaseModel):
     source: str
 
 
-class FloodZoneResult(BaseModel):
+class FloodZoneResult(VendorRecord):
     zone_designation: str
     zone_description: str
     firm_panel: str | None = None
@@ -86,7 +91,7 @@ class FloodZoneResult(BaseModel):
     source: str = "FEMA NFHL ArcGIS REST"
 
 
-class LienholderDetail(BaseModel):
+class LienholderDetail(VendorRecord):
     lien_type: str
     lienholder_name: str | None = None
     lienholder_address: str | None = None

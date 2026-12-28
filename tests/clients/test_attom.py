@@ -387,7 +387,7 @@ async def test_a_tax_claim_with_no_year_still_returns_its_amount():
     payload = {
         "property": [
             {"liens": []},
-            {"liens": [{"lienAmt": "4210.55"}]},
+            {"liens": [{"lienType": "taxlien", "lienAmt": "4210.55"}]},
         ]
     }
 
@@ -463,3 +463,119 @@ async def test_reads_the_field_names_in_a_published_answer(client):
     assert (parcel.city, parcel.state, parcel.zip_code) == ("Denver", "CO", "80212")
     assert (parcel.lot_size_sqft, parcel.year_built, parcel.land_use) == (7405.0, 1953, "RESIDENTIAL")
     assert (zoning.zoning_code, zoning.zoning_description) == ("RESIDENTIAL", "Single Family Residence")
+
+
+async def _history(client, *properties):
+    with respx.mock:
+        respx.get(SALES_HISTORY_URL).mock(return_value=httpx.Response(200, json={"property": list(properties)}))
+        return await fetch_ownership_attom(client, "100 Broad St", "Trenton, NJ 08608")
+
+
+def _sale(date, buyer, **amount):
+    return {"saleTransDate": date, "buyerName": buyer, "amount": {"saleTransType": "Resale", **amount}}
+
+
+@pytest.mark.asyncio
+async def test_a_sale_history_list_gives_each_deed_its_own_buyer(client):
+    """The shape in ATTOM answers other people have published: one property, every
+    sale in a list. The property's owner is today's owner, not the buyer in 1994."""
+    records = await _history(client, {
+        "owner": {"owner1": {"fullName": "TODAYS OWNER"}},
+        "saleHistory": [
+            _sale("1994-9-16", "FIRST BUYER", saleAmt=68500, saleDocType="DEED"),
+            _sale("2016-5-18", "SECOND BUYER", saleAmt=117500),
+            {"saleSearchDate": "2016-10-1", "amount": {"saleAmt": 1}},
+        ],
+    })
+
+    assert [(r.owner_name, r.sale_date, r.sale_price, r.document_type) for r in records] == [
+        ("Unknown", "2016-10-1", 1.0, None),
+        ("SECOND BUYER", "2016-5-18", 117500.0, "Resale"),
+        ("FIRST BUYER", "1994-9-16", 68500.0, "DEED"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount", [{"saleTransType": "Stand Alone Finance"}, {"saleDocType": "MORTGAGE"}])
+async def test_a_loan_in_the_sale_history_is_not_a_change_of_owner(client, amount):
+    records = await _history(client, {"saleHistory": [
+        _sale("2020-01-02", "SAME OWNER", **amount), _sale("2001-03-04", "SAME OWNER"),
+    ]})
+
+    assert [r.sale_date for r in records] == ["2001-03-04"]
+
+
+@pytest.mark.asyncio
+async def test_sales_of_a_second_property_are_not_added_to_the_first(client):
+    records = await _history(client, {"saleHistory": []}, {"saleHistory": [_sale("2020-01-02", "NEXT DOOR")]})
+
+    assert records == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prop", [
+    {"owner": {"owner1": {"fullName": "WONG DAVID"}}},
+    {"owner": {"owner1": {"fullName": "WONG DAVID"}}, "sale": {}},
+    {"saleHistory": {"saleTransDate": "2020-01-02"}},
+    {"saleHistory": [{"sequence": 1}]},
+], ids=["no sales field", "empty sale", "not a list", "a sale with nothing in it"])
+async def test_a_sales_answer_in_neither_shape_is_a_failed_lookup(client, prop):
+    """These used to come back as an owner with no date, which reads as a deed on record."""
+    with pytest.raises(httpx.DecodingError):
+        await _history(client, prop)
+
+
+async def _tax_claim(client, *liens):
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json={"property": [{"liens": list(liens)}]}))
+        return await fetch_tax_claim_detail_attom(client, "NJ-001-ABC", "NJ")
+
+
+@pytest.mark.asyncio
+async def test_the_tax_claim_is_an_unpaid_tax_lien_not_the_first_lien(client):
+    detail = await _tax_claim(
+        client,
+        {"lienType": "Mortgage", "lienAmt": "402000", "lienHolderName": "FIRST BANK", "lienStatus": "open"},
+        {"lienType": "Tax", "lienAmt": "900", "lienHolderName": "PAID OFF", "lienStatus": "Released"},
+        {"lienType": "Tax", "lienAmt": "7318.44", "lienHolderName": "COUNTY TAX BUREAU", "lienStatus": "open"},
+    )
+
+    assert (detail.lienholder, detail.amount) == ("COUNTY TAX BUREAU", 7318.44)
+
+
+@pytest.mark.asyncio
+async def test_a_lien_list_with_no_tax_lien_has_no_tax_claim(client):
+    assert await _tax_claim(client, {"lienType": "Mortgage", "lienAmt": "402000"}, {"lienAmt": "12"}) is None
+
+
+@pytest.mark.asyncio
+async def test_numbers_where_text_belongs_do_not_end_the_trace(client):
+    liens = [{"lienType": 7, "lienStatus": 1, "lienHolderName": 40213, "lienHolderAddr": 19063,
+              "recordingDate": 2014, "uccFileNum": 201411032210}]
+    with respx.mock:
+        respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json={"property": [{"liens": liens}]}))
+        found = await search_liens_attom(client, "NJ-001-ABC", "NJ")
+        easements = await search_encumbrances_attom(client, "NJ-001-ABC", "NJ")
+        holders = await fetch_lienholder_details_attom(client, "NJ-001-ABC", "NJ")
+        claim = await fetch_tax_claim_detail_attom(client, "NJ-001-ABC", "NJ")
+
+    assert [(lien.lien_type, lien.lienholder) for lien in found] == [("7", "40213")]
+    assert easements == []
+    assert [holder.ucc_filing_number for holder in holders] == ["201411032210"]
+    assert claim is None
+
+
+@pytest.mark.asyncio
+async def test_one_trace_giving_up_does_not_cancel_the_lien_fetch_another_is_waiting_on():
+    async def slow(request):
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json={"property": [{"liens": [{"lienType": "Mortgage"}]}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as client:
+        first = asyncio.create_task(search_liens_attom(client, "NJ-001-ABC", "NJ"))
+        second = asyncio.create_task(search_liens_attom(client, "NJ-001-ABC", "NJ"))
+        await asyncio.sleep(0.01)
+        first.cancel()
+        liens = await second
+
+    assert [lien.lien_type for lien in liens] == ["Mortgage"]
