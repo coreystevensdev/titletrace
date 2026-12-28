@@ -29,11 +29,16 @@ app = FastAPI(
 app.include_router(router)
 
 
-_PAGE = Path(__file__).resolve().parent.parent / "web" / "index.html"
+_WEB = Path(__file__).resolve().parent.parent / "web"
 
 
 @app.get("/", include_in_schema=False)
 async def demo_page():
     """The browsable demo. Served from the app rather than a CDN so the page and
     the route it calls ship together and cannot drift apart between deploys."""
-    return FileResponse(_PAGE, media_type="text/html")
+    return FileResponse(_WEB / "index.html", media_type="text/html")
+
+
+@app.get("/preview.png", include_in_schema=False)
+async def link_preview():
+    return FileResponse(_WEB / "preview.png", media_type="image/png")
