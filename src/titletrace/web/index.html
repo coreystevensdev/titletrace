@@ -127,6 +127,7 @@ button:hover { filter: brightness(1.07); }
 button:disabled { opacity: .55; cursor: progress; }
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
+.hint { margin: 0; font-size: 14px; color: var(--ink-soft); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .chips .lbl { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
 .chip {
@@ -261,6 +262,8 @@ footer a { color: var(--accent); }
 .trace.on .step:nth-child(4) { animation-delay: .20s; }
 .trace.on .step:nth-child(5) { animation-delay: .26s; }
 .trace.on .step:nth-child(6) { animation-delay: .32s; }
+.trace.on .step:nth-child(7) { animation-delay: .38s; }
+.trace.on .step:nth-child(8) { animation-delay: .44s; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
@@ -293,6 +296,7 @@ footer a { color: var(--accent); }
            placeholder="812 Morris Rd, Wayne, PA 19087">
     <button type="submit" id="go">Trace title</button>
   </div>
+  <p class="hint" id="hint">The three samples below always work. Any other address needs live lookups, which may be turned off here.</p>
   <div class="chips">
     <span class="lbl">Try a sample</span>
     <button type="button" class="chip" data-a="1201 Chestnut St, Philadelphia, PA 19107">Philadelphia, delinquent</button>
@@ -485,6 +489,9 @@ async function run(address) {
     $("mode").hidden = false;
     $("modeBadge").textContent = d.mode;
     $("modeWhy").textContent = d.mode_reason || "";
+    $("hint").textContent = d.mode === "live"
+      ? "Live lookups are on, so you can try any Pennsylvania or New Jersey address."
+      : "Live lookups are off right now, so only the three samples below will work.";
     const b = d.budget || {};
     if (b.monthly_budget_usd) {
       const pct = Math.min(100, (b.monthly_spend_usd / b.monthly_budget_usd) * 100);

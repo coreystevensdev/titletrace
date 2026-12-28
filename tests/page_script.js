@@ -26,6 +26,7 @@ $("form").submit({preventDefault() {}});
 setTimeout(() => console.log(JSON.stringify({
   badge: $("modeBadge").textContent,
   why: $("modeWhy").textContent,
+  hint: $("hint").textContent,
   message: $("msg").classList.contains("hidden") ? null : $("msg").textContent,
   trace: $("trace").classList.contains("on") ? $("trace").innerHTML : "",
 })), 20);
