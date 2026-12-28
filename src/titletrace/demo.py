@@ -42,7 +42,7 @@ def _attom_property(apn, line1, city, state, postal, owner, lot, year, sub, lat,
             "identifier": {"apn": apn},
             "address": {"line1": line1, "city": city, "countrySubd": state, "postal1": postal},
             "owner": {"owner1": {"fullName": owner}},
-            "lot": {"lotSize1": lot},
+            "lot": {"lotSize2": lot},
             "summary": {"yearBuilt": year, "propSubType": sub, "propClass": prop_class},
             "location": {"latitude": str(lat), "longitude": str(lon)},
         }]
