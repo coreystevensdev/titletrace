@@ -34,6 +34,15 @@ def _headers() -> dict[str, str]:
     return {"apikey": key, "accept": "application/json"}
 
 
+def _lower_keys(value):
+    # a published ATTOM answer has yearbuilt beside countrySubd, so don't trust the capitals
+    if isinstance(value, dict):
+        return {k.lower(): _lower_keys(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_lower_keys(v) for v in value]
+    return value
+
+
 async def _properties(client: httpx.AsyncClient, path: str, params: dict[str, str]) -> list[dict]:
     """The records in one ATTOM answer.
 
@@ -41,13 +50,14 @@ async def _properties(client: httpx.AsyncClient, path: str, params: dict[str, st
     so that one is an empty list.
     """
     try:
-        return await get_records(
+        records = await get_records(
             client, f"{_ATTOM_BASE}{path}", "property", params=params, headers=_headers()
         )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 400 and "SuccessWithoutResult" in exc.response.text:
             return []
         raise
+    return _lower_keys(records)
 
 
 async def fetch_parcel_attom(
@@ -68,13 +78,13 @@ async def fetch_parcel_attom(
     return ParcelResult(
         parcel_id=identifier.get("apn", ""),
         address=address.get("line1", address1),
-        city=address.get("city", ""),
-        state=address.get("countrySubd", ""),
+        city=address.get("locality") or address.get("city", ""),
+        state=address.get("countrysubd", ""),
         zip_code=address.get("postal1", ""),
-        owner_name=p.get("owner", {}).get("owner1", {}).get("fullName"),
-        lot_size_sqft=as_float(lot.get("lotSize2")),  # lotSize1 is acres
-        year_built=as_int(summary.get("yearBuilt")),
-        land_use=summary.get("propSubType"),
+        owner_name=p.get("owner", {}).get("owner1", {}).get("fullname"),
+        lot_size_sqft=as_float(lot.get("lotsize2")),  # lotsize1 is acres
+        year_built=as_int(summary.get("yearbuilt")),
+        land_use=summary.get("propsubtype"),
         latitude=as_float(location.get("latitude")),
         longitude=as_float(location.get("longitude")),
         source="ATTOM",
@@ -94,10 +104,10 @@ async def fetch_ownership_attom(
         s = sale.get("sale", {})
         records.append(
             OwnerRecord(
-                owner_name=sale.get("owner", {}).get("owner1", {}).get("fullName", "Unknown"),
-                sale_date=s.get("saleTransDate"),
-                sale_price=as_float(s.get("saleAmt")),
-                document_type=s.get("transType"),
+                owner_name=sale.get("owner", {}).get("owner1", {}).get("fullname", "Unknown"),
+                sale_date=s.get("saletransdate"),
+                sale_price=as_float(s.get("saleamt")),
+                document_type=s.get("transtype"),
                 source="ATTOM",
             )
         )
@@ -151,15 +161,15 @@ async def search_liens_attom(
     items = await _fetch_lien_items_attom(client, apn, state)
     return [
         LienResult(
-            lien_type=lien.get("lienType", "unknown"),
-            amount=as_float(lien.get("lienAmt")),
-            recorded_date=lien.get("recordingDate"),
-            lienholder=lien.get("lienHolderName"),
-            status=lien.get("lienStatus", "unknown"),
+            lien_type=lien.get("lientype", "unknown"),
+            amount=as_float(lien.get("lienamt")),
+            recorded_date=lien.get("recordingdate"),
+            lienholder=lien.get("lienholdername"),
+            status=lien.get("lienstatus", "unknown"),
             source="ATTOM",
         )
         for lien in items
-        if lien.get("lienType", "").lower() != _ENCUMBRANCE_LIEN_TYPE
+        if lien.get("lientype", "").lower() != _ENCUMBRANCE_LIEN_TYPE
     ]
 
 
@@ -172,13 +182,13 @@ async def search_encumbrances_attom(
     items = await _fetch_lien_items_attom(client, apn, state)
     return [
         EncumbranceResult(
-            encumbrance_type=enc.get("lienType", "unknown"),
-            description=enc.get("lienComment"),
-            recorded_date=enc.get("recordingDate"),
+            encumbrance_type=enc.get("lientype", "unknown"),
+            description=enc.get("liencomment"),
+            recorded_date=enc.get("recordingdate"),
             source="ATTOM",
         )
         for enc in items
-        if enc.get("lienType", "").lower() == _ENCUMBRANCE_LIEN_TYPE
+        if enc.get("lientype", "").lower() == _ENCUMBRANCE_LIEN_TYPE
     ]
 
 
@@ -192,10 +202,10 @@ async def fetch_zoning_attom(
     if not props:
         return None
     summary = props[0].get("summary", {})
-    zoning_code = summary.get("propSubType", "")
+    zoning_code = summary.get("propsubtype", "")
     return ZoningResult(
         zoning_code=zoning_code or "Unknown",
-        zoning_description=summary.get("propClass"),
+        zoning_description=summary.get("propclass"),
         permit_count=None,
         source="ATTOM",
     )
@@ -213,14 +223,14 @@ async def fetch_lienholder_details_attom(
     details: list[LienholderDetail] = []
     for item in props:
         for lien in _liens(item):
-            if lien.get("lienType", "").lower() == _ENCUMBRANCE_LIEN_TYPE:
+            if lien.get("lientype", "").lower() == _ENCUMBRANCE_LIEN_TYPE:
                 continue
             details.append(
                 LienholderDetail(
-                    lien_type=lien.get("lienType", "unknown"),
-                    lienholder_name=lien.get("lienHolderName"),
-                    lienholder_address=lien.get("lienHolderAddr"),
-                    ucc_filing_number=lien.get("uccFileNum"),
+                    lien_type=lien.get("lientype", "unknown"),
+                    lienholder_name=lien.get("lienholdername"),
+                    lienholder_address=lien.get("lienholderaddr"),
+                    ucc_filing_number=lien.get("uccfilenum"),
                     source="ATTOM",
                 )
             )
@@ -239,14 +249,14 @@ async def fetch_tax_claim_detail_attom(
     for item in props:
         for lien in _liens(item):
             claim_year: int | None = None
-            raw_year = lien.get("taxYear") or lien.get("recordingDate", "")
+            raw_year = lien.get("taxyear") or lien.get("recordingdate", "")
             if raw_year:
                 claim_year = as_int(str(raw_year)[:4])
             return TaxClaimDetail(
                 claim_year=claim_year,
-                amount=as_float(lien.get("lienAmt")),
-                lienholder=lien.get("lienHolderName"),
-                status=lien.get("lienStatus"),
+                amount=as_float(lien.get("lienamt")),
+                lienholder=lien.get("lienholdername"),
+                status=lien.get("lienstatus"),
                 source="ATTOM",
             )
     return None
