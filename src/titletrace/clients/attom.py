@@ -72,7 +72,7 @@ async def fetch_parcel_attom(
         state=address.get("countrySubd", ""),
         zip_code=address.get("postal1", ""),
         owner_name=p.get("owner", {}).get("owner1", {}).get("fullName"),
-        lot_size_sqft=as_float(lot.get("lotSize1")),
+        lot_size_sqft=as_float(lot.get("lotSize2")),  # lotSize1 is acres
         year_built=as_int(summary.get("yearBuilt")),
         land_use=summary.get("propSubType"),
         latitude=as_float(location.get("latitude")),
@@ -115,11 +115,20 @@ _ENCUMBRANCE_LIEN_TYPE = "encumbrance"
 _inflight_lien_fetches: dict[tuple[str, str], asyncio.Task] = {}
 
 
+def _liens(prop: dict) -> list[dict]:
+    """A property with nothing against it sends an empty list. No list at all is
+    a broken answer, and read as empty it passes for a clean record."""
+    liens = prop.get("liens")
+    if not isinstance(liens, list):
+        raise httpx.DecodingError("no lien list in ATTOM's answer")
+    return liens
+
+
 async def _get_lien_items(client: httpx.AsyncClient, apn: str, state: str) -> list[dict]:
     props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state})
     items: list[dict] = []
     for prop in props:
-        items.extend(prop.get("liens", []))
+        items.extend(_liens(prop))
     return items
 
 
@@ -203,7 +212,7 @@ async def fetch_lienholder_details_attom(
     props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state})
     details: list[LienholderDetail] = []
     for item in props:
-        for lien in item.get("liens", []):
+        for lien in _liens(item):
             if lien.get("lienType", "").lower() == _ENCUMBRANCE_LIEN_TYPE:
                 continue
             details.append(
@@ -228,7 +237,7 @@ async def fetch_tax_claim_detail_attom(
     # the lien is not yet recorded in ATTOM due to county recording lag.
     props = await _properties(client, "/alllien/detail", {"apn": apn, "state": state, "lienType": "taxlien"})
     for item in props:
-        for lien in item.get("liens", []):
+        for lien in _liens(item):
             claim_year: int | None = None
             raw_year = lien.get("taxYear") or lien.get("recordingDate", "")
             if raw_year:

@@ -43,7 +43,7 @@ async def test_fetch_parcel_attom_success(client):
                     "postal1": "08608",
                 },
                 "location": {"latitude": "40.221583", "longitude": "-74.762307"},
-                "lot": {"lotSize1": "8000"},
+                "lot": {"lotSize1": "0.1837", "lotSize2": "8000"},
                 "summary": {"yearBuilt": "1985", "propSubType": "SFR"},
                 "owner": {"owner1": {"fullName": "JOHNSON ALICE"}},
             }
@@ -427,3 +427,21 @@ async def test_a_bad_answer_is_a_failure_not_an_empty_result(answer):
         async with httpx.AsyncClient() as client:
             with pytest.raises((httpx.HTTPStatusError, httpx.RequestError)):
                 await search_liens_attom(client, "bad-answer", "NJ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", [
+    search_liens_attom,
+    search_encumbrances_attom,
+    fetch_lienholder_details_attom,
+    fetch_tax_claim_detail_attom,
+])
+async def test_an_answer_without_a_lien_list_is_a_failed_lookup(client, lookup):
+    with respx.mock:
+        respx.get(LIEN_URL).mock(
+            return_value=httpx.Response(200, json={"property": [{"identifier": {"apn": "NJ-001"}}]})
+        )
+        # The graph turns a RequestError into "unavailable". An empty list would
+        # go in the report as a property with no liens.
+        with pytest.raises(httpx.RequestError):
+            await lookup(client, "NJ-001", "NJ")

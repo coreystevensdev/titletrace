@@ -28,16 +28,19 @@ _NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer"
 _FEMA_BASE = f"{_NFHL}/28/query"
 _PANEL_BASE = f"{_NFHL}/3/query"
 
-# Zone description lookup for common FEMA designations.
+# The zones in FEMA's Domain Tables Technical Reference, November 2024.
 _ZONE_DESCRIPTIONS: dict[str, str] = {
     "A": "High risk, 1% annual chance flood, no base flood elevation determined",
+    "A99": "High risk, 1% annual chance flood, flood protection under construction",
     "AE": "High risk, 1% annual chance flood with base flood elevation",
     "AH": "High risk, 1% annual chance flood, shallow ponding",
     "AO": "High risk, 1% annual chance flood, shallow sheet flow",
+    "AR": "High risk, 1% annual chance flood, flood protection being restored",
     "V": "High risk coastal, 1% annual chance with wave action",
     "VE": "High risk coastal, 1% annual chance with wave action and base flood elevation",
     "X": "Minimal to moderate risk, outside the 1% annual chance floodplain",
     "D": "Undetermined risk",
+    "AREA NOT INCLUDED": "Not mapped by FEMA, flood risk unknown",
 }
 
 
@@ -47,14 +50,8 @@ def _sentence_case(text: str) -> str:
 
 
 def _zone_description(zone: str) -> str:
-    """Longest prefix wins. Shortest-first matched AE against A and reported
-    "no BFE determined" for a zone that has one, which is backwards on the
-    question a flood determination is asked."""
-    zone = zone.upper()
-    for prefix in sorted(_ZONE_DESCRIPTIONS, key=len, reverse=True):
-        if zone.startswith(prefix):
-            return _ZONE_DESCRIPTIONS[prefix]
-    return "See FEMA FIRM panel for full designation"
+    """Whole zone only. Matching the first letters called AREA NOT INCLUDED high risk."""
+    return _ZONE_DESCRIPTIONS.get(zone.upper(), "See FEMA FIRM panel for full designation")
 
 
 def _esri_date(value) -> str | None:
