@@ -1,7 +1,7 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![291 tests](https://img.shields.io/badge/tests-291-brightgreen)
+![330 tests](https://img.shields.io/badge/tests-330-brightgreen)
 
 Give TitleTrace a Pennsylvania or New Jersey address and it gathers the property's public records in one place: who owns it, who has a claim on it and whether it is in a flood zone.
 
@@ -76,11 +76,11 @@ The sample addresses need no API keys. For live lookups, copy `.env.example` to 
 
 ## Testing
 
-All 291 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
+All 330 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
 
 ```bash
 uv sync --locked --extra dev
-uv run --frozen python -m pytest -m "not integration" --cov   # 291 tests (pytest + respx)
+uv run --frozen python -m pytest -m "not integration" --cov   # 330 tests (pytest + respx)
 uv run --frozen python -m eval.trajectory                     # the route checks above
 ```
 
@@ -89,7 +89,7 @@ uv run --frozen python -m eval.trajectory                     # the route checks
 - Live lookups list Philadelphia's property taxes as failed, because the city shares balances only as area totals.
 - A Philadelphia condo building shows one unit's owner, because its units share a street address.
 - Outside Philadelphia, unpaid tax is worked out from recorded liens, so a recent debt can be missed.
-- Some gaps still read as "nothing found", such as a flood check with no map coordinates.
+- ATTOM's sales and lien formats come from published examples, not a live answer, so a live lookup may be listed as failed.
 - Hourly limits stop one burst of 30 requests from using up the month's 30 live traces, but a second server process would double those limits.
 
 [The full list](README-engineering-reference.md#known-limitations) also covers rate limits and tracing.

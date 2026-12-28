@@ -186,3 +186,22 @@ async def test_only_philadelphia_itself_is_looked_up_in_philadelphia(client, cit
         await fetch_parcel(state, client)
 
     assert opa.called is asks_philadelphia
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("address, line1, line2", [
+    ("500 Main St, Apt 2, Philadelphia, PA 19103", "500 Main St Apt 2", "Philadelphia, PA 19103"),
+    ("500 Main St, Rear, Unit B, Philadelphia PA 19103", "500 Main St Rear Unit B", "Philadelphia PA 19103"),
+    ("500 Main St, Philadelphia, PA 19103", "500 Main St", "Philadelphia, PA 19103"),
+])
+async def test_a_unit_stays_with_the_street_and_not_the_city(client, address, line1, line2):
+    state = _state(address) | {"state": "PA", "city": "Philadelphia"}
+    with respx.mock:
+        city = respx.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": []}))
+        attom = respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(200, json={"property": []}))
+        await fetch_parcel(state, client)
+
+    sent = attom.calls.last.request.url.params
+    assert (sent["address1"], sent["address2"]) == (line1, line2)
+    # the city keeps units out of its street column
+    assert "'500 MAIN ST'" in city.calls.last.request.url.params["q"]

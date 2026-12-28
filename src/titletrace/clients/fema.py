@@ -83,8 +83,9 @@ async def _fetch_panel(
             "returnGeometry": "false",
             "f": "json",
         })
-    except Exception:
-        logger.warning("fema_panel_lookup_failed lat=%s lon=%s", lat, lon)
+    except Exception as exc:
+        # no coordinates and no exception text, which has them in the URL: they point at a home
+        logger.warning("fema_panel_lookup_failed study=%s error=%s", study, type(exc).__name__)
         return {}
     panels = [feature.get("attributes", {}) for feature in features]
     return next((p for p in panels if p.get("DFIRM_ID") == study), {})

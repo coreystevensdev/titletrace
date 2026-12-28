@@ -1,9 +1,9 @@
 # Detailed engineering reference
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![273 tests](https://img.shields.io/badge/tests-273-brightgreen)
+![330 tests](https://img.shields.io/badge/tests-330-brightgreen)
 
-Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 273 tests (pytest + respx).
+Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 330 tests (pytest + respx).
 
 TitleTrace is a property-record research aid, not a legal title opinion, coverage determination, or substitute for professional title examination.
 
@@ -21,7 +21,7 @@ curl -X POST localhost:8000/api/trace \
 - LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
 - Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
 - Structured report generation via Claude tool calls, with explicit missing-data reporting.
-- Reported 273 tests using pytest and respx; see evaluation and limitations below.
+- Reported 330 tests using pytest and respx; see evaluation and limitations below.
 
 [Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
 
@@ -89,7 +89,7 @@ Claude is called only once, in `synthesize_report`, with a forced `submit_report
 | Agent framework | LangGraph, pinned `>=1.0.10,<2` | Parallel Send API fans out across 5 data nodes concurrently; optional LangSmith tracing |
 | LLM | Claude via Anthropic SDK | Forced tool choice requests `submit_report`; missing tool output is handled as an error; prompt carries extracted fields, not raw vendor payloads or credentials |
 | API | FastAPI + uvicorn | Async-native, Pydantic schema validation, auto-generated OpenAPI docs |
-| HTTP | httpx.AsyncClient | Single shared connection pool across all 5 concurrent lookups; 30s timeout + exponential backoff on 429/503 |
+| HTTP | httpx.AsyncClient | Single shared connection pool across all 5 concurrent lookups; 30s timeout + exponential backoff on 429/503, 40 seconds in all for one request with its retries |
 | Data (Philadelphia) | OPA + OpenDataPhilly | Public SQL API (`phl.carto.com`) used without an API key |
 | Data (PA/NJ) | ATTOM Data API | Single vendor covering parcel, ownership, liens, encumbrances, and property class across PA and NJ |
 | Flood zone | FEMA NFHL ArcGIS REST | Public endpoint, no key, authoritative FIRM panel designation. Queried with the coordinates returned by whichever parcel lookup ran (ATTOM or OPA) |
@@ -124,7 +124,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 ```
 
-All 273 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
+All 330 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -227,7 +227,11 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 - The Philadelphia deed list leaves out anything filed as `MISCELLANEOUS DEED` or `DEED MISCELLANEOUS`. The city files changes to mortgages under those names, and listing them would show a lender's paperwork as a new owner. A real transfer filed that way is missed.
 - Non-Philadelphia tax delinquency is inferred from a recorded ATTOM tax lien rather than a dedicated tax-status field, because this implementation does not query a dedicated tax-status endpoint. A lien can take time to reach ATTOM's `/alllien/detail` index after a county records it, so a property can be delinquent at the tax office before this lookup reflects it, the same recording-lag gap `fetch_tax_claim_detail_attom` already documents for its own lien-detail lookup.
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, leaves its slice of the state empty and adds its name to `failed_lookups`. That list keeps an empty result from reading as a clean record. The page shows the lookup as failed, tax status isn't derived from a lien list that never arrived, and the report gets the failure in `data_gaps`, nothing claimed for that lookup, and never `full` confidence, whatever the model wrote. ATTOM's "nothing on record" answer is a 400, so the client reads that one as empty and treats any other odd answer as a failure.
-- That covers failures the status code gives away, and a reply that arrives with a 200 but has no list of records in it, or a null where a record should be. Two gaps still get through with `failed_lookups` empty: an ATTOM property with no `liens` key comes back as no liens, and a parcel with no coordinates comes back as no flood zone.
+- That covers failures the status code gives away, and a reply that arrives with a 200 but has no list of records in it, or a null where a record should be. An ATTOM property with no `liens` list, a sales history with no dates and a parcel with no map point count as failures too.
+- No live ATTOM answer has been checked. `_deeds` in `clients/attom.py` reads the sale list that other developers' published answers show, where each sale has its own buyer and amount, and the flat shape the sample uses. It leaves out loans filed among the sales (`Stand Alone Finance`), because a new mortgage isn't a new owner. A sale that names no buyer shows `Unknown` instead of today's owner. An answer in neither shape is a failed lookup.
+- A tax lien counts as unpaid unless its status is one of the settled words in `_SETTLED` (`clients/attom.py`) or its amount is zero. A status the list doesn't know, such as `partially released`, still counts as owed, so a paid lien under an unusual word can read as a debt. With several unpaid tax liens, the balance shown is the first one's.
+- When the city can't find a Philadelphia parcel and ATTOM can, the deeds come from ATTOM as well and `tax status` is listed as failed. The city's tables are keyed on its own parcel number, which only its own lookup returns.
+- A trace stops after 90 seconds and returns only a message. What it had found is dropped, because a lookup still waiting is an empty list, and that would read as a clean record. One silent vendor is given up on after 40 seconds, so it normally ends as a failed lookup and not a stopped trace.
 - Three call sites hit ATTOM's `/alllien/detail` per trace: the shared lien fetch, `fetch_lienholder_details_attom`, and `fetch_tax_claim_detail_attom`. It was four until `_inflight_lien_fetches` keyed an `asyncio.Task` by `(apn, state)`, so `search_liens_attom` and `search_encumbrances_attom` now await one in-flight request instead of two. Collapsing the remaining three would need the drill-downs to read from the first fetch's result rather than re-querying for richer fields.
 - The flood lookup is two FEMA calls, not one: the zone is on NFHL layer 28 and the FIRM panel and its effective date are on layer 3. Near a county line layer 3 returns the neighbouring counties' sheets too, in no useful order, so the panel shown is the one whose `DFIRM_ID` matches the zone's, and no match means no panel. The FEMA client needs no key, but a panel-layer failure drops the provenance while keeping the zone.
 - Neither trace route requires a credential. Rate limiting is three widening tiers, because one limit cannot do the job: `TITLETRACE_TRACES_PER_IP_PER_HOUR` (default 5) per address, or per /64 for IPv6 since one customer is routinely handed a whole /64; `TITLETRACE_TRACES_PER_NETWORK_PER_HOUR` (default 10) per /24 or /48; and `TITLETRACE_TRACES_PER_HOUR` (default 20) across everyone. A limit keyed on an address cannot bound a caller who has more than one, so each tier prices the rotation the one below it allows. The network limit is deliberately lower than the global one, and that gap is the reservation: a caller flooding from a single network holds at most half the shared window, so they cannot starve everyone else of live mode, which one shared counter would have let them do. All three feed the monthly allowance (`TITLETRACE_LIVE_TRACES_PER_MONTH`, default 30), which is the separate monthly request cap persisted to disk. None of this stops a real botnet; it raises draining the month from one burst of 30 requests to hours. The throttles are in-process and per-worker, so a second Uvicorn worker doubles the effective rates, and the key set is capped at 4096 with shared overflow buckets past it, since a sweep reclaims only buckets that have gone stale. An IPv4-mapped IPv6 address is treated as the IPv4 it carries, since prefix grouping would otherwise file every mapped caller under `::/64`. The deprecated IPv4-compatible form (`::a.b.c.d`) still groups under `::/64`, which nothing emits and which over-throttles rather than under-throttles. Keys come from the last `X-Forwarded-For` entry, the one Caddy appends, because earlier entries are whatever the caller chose to send; that holds only while the app port stays published on loopback, which is how it is deployed.

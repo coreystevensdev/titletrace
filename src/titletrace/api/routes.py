@@ -13,6 +13,7 @@ puts made-up owners and debts on street addresses.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -44,6 +45,27 @@ class TraceResponse(BaseModel):
     report: dict | None
     error: str | None
     duration_ms: int
+
+
+# Long enough for one silent vendor to be written off (40 seconds) and the report still written.
+_TRACE_SECONDS = 90
+
+
+async def _run_trace(graph, address: str) -> TraceState:
+    try:
+        async with asyncio.timeout(_TRACE_SECONDS):
+            return await graph.ainvoke(blank_state(address))
+    except TimeoutError:
+        logger.warning("trace_timed_out seconds=%s", _TRACE_SECONDS)
+        # Nothing found so far is returned: a lookup still waiting is an empty list,
+        # and that reads as a clean record.
+        return blank_state(address) | {
+            "error": (
+                f"This trace was stopped because it took longer than {_TRACE_SECONDS} seconds. "
+                "One of the services it asks was too slow to answer. "
+                "This is not a bad address. Try again later."
+            )
+        }
 
 
 @router.get("/health")
@@ -99,7 +121,7 @@ async def trace(req: TraceRequest, request: Request):
     graph = build_graph(client, synthesize=synthesize_report)
 
     t0 = time.monotonic()
-    result: TraceState = await graph.ainvoke(blank_state(req.address.strip()))
+    result = await _run_trace(graph, req.address.strip())
     duration_ms = int((time.monotonic() - t0) * 1000)
 
     report = result.get("report")
@@ -239,14 +261,14 @@ async def demo_trace(req: TraceRequest, request: Request):
         # has still spent the ATTOM calls it made.
         _record_live_trace()
         graph = build_graph(get_http_client(), synthesize=synthesize_report)
-        result = await graph.ainvoke(blank_state(address))
+        result = await _run_trace(graph, address)
     else:
         async def skip_synthesis(state):
             return {}
 
         async with demo_client() as client:
             graph = build_graph(client, synthesize=skip_synthesis)
-            result = await graph.ainvoke(blank_state(address))
+            result = await _run_trace(graph, address)
 
     duration_ms = int((time.monotonic() - t0) * 1000)
     parcel = result.get("parcel")

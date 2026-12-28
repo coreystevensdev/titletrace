@@ -379,3 +379,78 @@ async def test_a_failed_lien_lookup_leaves_tax_status_unknown():
     async with httpx.AsyncClient() as client:
         result = await _determine_tax_status(state, client)
     assert result == {"tax_status": None, "failed_lookups": ["tax status"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lien, owed", [
+    ({"status": "open", "amount": 10.0}, True),
+    ({"status": "unknown", "amount": None}, True),
+    ({"status": "Partially Released", "amount": 10.0}, True),
+    ({"status": "unpaid", "amount": 10.0}, True),
+    ({"status": "Released", "amount": 10.0}, False),
+    ({"status": " satisfied ", "amount": None}, False),
+    ({"status": "open", "amount": 0.0}, False),
+])
+async def test_only_a_tax_lien_still_owed_is_a_tax_debt(lien, owed):
+    state = {"city": "Trenton", "state": "NJ", "parcel": _parcel(),
+             "liens": [LienResult(lien_type="Tax", source="ATTOM", **lien)]}
+    async with httpx.AsyncClient() as client:
+        result = await _determine_tax_status(state, client)
+
+    assert result["tax_status"].is_delinquent is owed
+
+
+@pytest.mark.asyncio
+async def test_the_tax_balance_is_the_unpaid_liens_not_the_paid_ones():
+    paid = LienResult(lien_type="Tax", amount=900.0, status="paid", source="ATTOM")
+    state = {"city": "Trenton", "state": "NJ", "parcel": _parcel(),
+             "liens": [paid, _lien("Tax", amount=4200.0)]}
+    async with httpx.AsyncClient() as client:
+        result = await _determine_tax_status(state, client)
+
+    assert result["tax_status"].balance_due == 4200.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("latitude, longitude", [(None, None), (40.2216, None), (None, -74.7623)])
+async def test_a_parcel_with_no_map_point_lists_the_flood_zone_as_failed(latitude, longitude):
+    async with httpx.AsyncClient() as client:
+        result = await _fetch_flood_zone({"parcel": _parcel(latitude, longitude)}, client)
+
+    assert result == {"flood_zone": None, "failed_lookups": ["flood zone"]}
+
+
+@pytest.mark.asyncio
+async def test_a_philadelphia_parcel_from_attom_never_reaches_the_city():
+    """The city's tables are keyed on its own parcel number. Asked with ATTOM's, they
+    answer about nobody or about somebody else."""
+    parcel = _parcel().model_copy(update={"city": "Philadelphia", "state": "PA"})
+    state = {"raw_address": "1234 Market St, Philadelphia, PA 19107", "city": "Philadelphia",
+             "state": "PA", "parcel": parcel, "liens": []}
+    sales = {"property": [{"saleHistory": [{"saleTransDate": "2020-01-02", "buyerName": "A BUYER"}]}]}
+    with respx.mock(assert_all_called=False) as vendors:
+        city = vendors.get(_SQL).mock(return_value=httpx.Response(200, json={"rows": []}))
+        vendors.get(f"{_ATTOM_BASE}/saleshistory/basichistory").mock(
+            return_value=httpx.Response(200, json=sales))
+        async with httpx.AsyncClient() as client:
+            deeds = await _fetch_ownership(state, client)
+            tax = await _determine_tax_status(state, client)
+
+    assert [d.owner_name for d in deeds["ownership_history"]] == ["A BUYER"]
+    assert tax == {"tax_status": None, "failed_lookups": ["tax status"]}
+    assert not city.called
+
+
+@pytest.mark.asyncio
+async def test_the_unit_reaches_attom_with_the_street_on_every_lookup():
+    state = {"raw_address": "500 Main St, Apt 2, Trenton, NJ 08608", "city": "Trenton", "state": "NJ",
+             "parcel": _parcel()}
+    with respx.mock:
+        attom = respx.get(url__startswith=_ATTOM_BASE).mock(
+            return_value=httpx.Response(200, json={"property": []}))
+        async with httpx.AsyncClient() as client:
+            await _fetch_ownership(state, client)
+            await _fetch_zoning(state, client)
+
+    asked = [(c.request.url.params["address1"], c.request.url.params["address2"]) for c in attom.calls]
+    assert asked == [("500 Main St Apt 2", "Trenton, NJ 08608")] * 2

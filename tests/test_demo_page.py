@@ -171,3 +171,20 @@ def test_an_address_with_no_parcel_shows_only_the_message(client):
 
     assert shown["message"].startswith("No sample data for")
     assert shown["trace"] == ""
+
+
+@needs_node
+@pytest.mark.parametrize("mode, hint", [
+    ("sample", "Live lookups are off right now, so only the three samples below will work."),
+    ("live", "Live lookups are on, so you can try any Pennsylvania or New Jersey address."),
+])
+def test_the_box_says_which_addresses_will_work(client, mode, hint):
+    reply = client.post("/api/demo/trace", json={"address": "1 Nowhere Ln, Scranton, PA 18503"}).json()
+
+    assert _shown_for(reply | {"mode": mode})["hint"] == hint
+
+
+def test_every_step_has_its_turn_in_the_reveal(client):
+    page = client.get("/").text
+
+    assert page.count(".trace.on .step:nth-child(") == page.count("out.push(step(")
