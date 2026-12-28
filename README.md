@@ -1,7 +1,7 @@
 # TitleTrace
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![329 tests](https://img.shields.io/badge/tests-329-brightgreen)
+![330 tests](https://img.shields.io/badge/tests-330-brightgreen)
 
 Give TitleTrace a Pennsylvania or New Jersey address and it gathers the property's public records in one place: who owns it, who has a claim on it and whether it is in a flood zone.
 
@@ -76,11 +76,11 @@ The sample addresses need no API keys. For live lookups, copy `.env.example` to 
 
 ## Testing
 
-All 329 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
+All 330 tests run without any API keys, because stand-ins replace every outside service. CI requires 100% statement and branch coverage.
 
 ```bash
 uv sync --locked --extra dev
-uv run --frozen python -m pytest -m "not integration" --cov   # 329 tests (pytest + respx)
+uv run --frozen python -m pytest -m "not integration" --cov   # 330 tests (pytest + respx)
 uv run --frozen python -m eval.trajectory                     # the route checks above
 ```
 

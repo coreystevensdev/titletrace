@@ -1,9 +1,9 @@
 # Detailed engineering reference
 
 [![CI](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml/badge.svg)](https://github.com/coreystevensdev/titletrace/actions/workflows/ci.yml)
-![329 tests](https://img.shields.io/badge/tests-329-brightgreen)
+![330 tests](https://img.shields.io/badge/tests-330-brightgreen)
 
-Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 329 tests (pytest + respx).
+Property title search as a LangGraph agent. Feed it a PA or NJ address; it fans out 5 parallel data lookups, determines tax status from the results, conditionally drills into lienholder detail and tax delinquency, then synthesizes a structured title report via Claude. 330 tests (pytest + respx).
 
 TitleTrace is a property-record research aid, not a legal title opinion, coverage determination, or substitute for professional title examination.
 
@@ -21,7 +21,7 @@ curl -X POST localhost:8000/api/trace \
 - LangGraph workflow with five concurrent public-record lookups and conditional follow-up branches.
 - Provider routing for Philadelphia and other PA/NJ properties, including FEMA flood-zone data.
 - Structured report generation via Claude tool calls, with explicit missing-data reporting.
-- Reported 329 tests using pytest and respx; see evaluation and limitations below.
+- Reported 330 tests using pytest and respx; see evaluation and limitations below.
 
 [Architecture](#architecture) · [Tests](#tests) · [Evaluation](#eval) · [Known limitations](#known-limitations)
 
@@ -124,7 +124,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -v --tb=short -m "not integration" --cov
 ```
 
-All 329 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
+All 330 tests run without any API keys; CI runs with `-m "not integration"`. The `integration` marker is registered in `pyproject.toml` for future tests against live ATTOM data, and none are written yet:
 
 ```bash
 INTEGRATION=true pytest -v -m integration
@@ -227,7 +227,7 @@ One cap per process, not per request: a per-request cap caps nothing, since ever
 - The Philadelphia deed list leaves out anything filed as `MISCELLANEOUS DEED` or `DEED MISCELLANEOUS`. The city files changes to mortgages under those names, and listing them would show a lender's paperwork as a new owner. A real transfer filed that way is missed.
 - Non-Philadelphia tax delinquency is inferred from a recorded ATTOM tax lien rather than a dedicated tax-status field, because this implementation does not query a dedicated tax-status endpoint. A lien can take time to reach ATTOM's `/alllien/detail` index after a county records it, so a property can be delinquent at the tax office before this lookup reflects it, the same recording-lag gap `fetch_tax_claim_detail_attom` already documents for its own lien-detail lookup.
 - A vendor failure degrades the report rather than ending the trace: each node catches, logs, leaves its slice of the state empty and adds its name to `failed_lookups`. That list keeps an empty result from reading as a clean record. The page shows the lookup as failed, tax status isn't derived from a lien list that never arrived, and the report gets the failure in `data_gaps`, nothing claimed for that lookup, and never `full` confidence, whatever the model wrote. ATTOM's "nothing on record" answer is a 400, so the client reads that one as empty and treats any other odd answer as a failure.
-- That covers failures the status code gives away, and a reply that arrives with a 200 but has no list of records in it, or a null where a record should be. An ATTOM property with no `liens` list, a sale with no date and a parcel with no map point count as failures too.
+- That covers failures the status code gives away, and a reply that arrives with a 200 but has no list of records in it, or a null where a record should be. An ATTOM property with no `liens` list, a sales history with no dates and a parcel with no map point count as failures too.
 - No live ATTOM answer has been checked. `_deeds` in `clients/attom.py` reads the sale list that other developers' published answers show, where each sale has its own buyer and amount, and the flat shape the sample uses. It leaves out loans filed among the sales (`Stand Alone Finance`), because a new mortgage isn't a new owner. A sale that names no buyer shows `Unknown` instead of today's owner. An answer in neither shape is a failed lookup.
 - A tax lien counts as unpaid unless its status is one of the settled words in `_SETTLED` (`clients/attom.py`) or its amount is zero. A status the list doesn't know, such as `partially released`, still counts as owed, so a paid lien under an unusual word can read as a debt. With several unpaid tax liens, the balance shown is the first one's.
 - When the city can't find a Philadelphia parcel and ATTOM can, the deeds come from ATTOM as well and `tax status` is listed as failed. The city's tables are keyed on its own parcel number, which only its own lookup returns.

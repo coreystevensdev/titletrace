@@ -116,13 +116,10 @@ def _deeds(prop: dict) -> list[OwnerRecord]:
         kinds = [amount.get("saledoctype"), amount.get("saletranstype"), amount.get("transtype")]
         if any(str(kind).lower() in _LOANS for kind in kinds):
             continue
-        date = sale.get("saletransdate") or sale.get("salesearchdate")
-        if not date:
-            raise httpx.DecodingError("no dated sale in ATTOM's answer")
         deeds.append(
             OwnerRecord(
                 owner_name=buyer,
-                sale_date=date,
+                sale_date=sale.get("saletransdate") or sale.get("salesearchdate"),
                 sale_price=as_float(amount.get("saleamt")),
                 document_type=next(filter(None, kinds), None),
                 source="ATTOM",
@@ -148,7 +145,9 @@ async def fetch_ownership_attom(
         # a list is one property's whole history, so a second property is a different home
         props = props[:1]
     deeds = [deed for prop in props for deed in _deeds(prop)]
-    deeds.sort(key=lambda deed: _date_parts(deed.sale_date), reverse=True)
+    if deeds and not any(deed.sale_date for deed in deeds):
+        raise httpx.DecodingError("no dated sale in ATTOM's answer")
+    deeds.sort(key=lambda deed: _date_parts(deed.sale_date or ""), reverse=True)
     return deeds[:limit]
 
 

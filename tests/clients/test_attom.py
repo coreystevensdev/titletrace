@@ -525,6 +525,16 @@ async def test_a_sales_answer_in_neither_shape_is_a_failed_lookup(client, prop):
         await _history(client, prop)
 
 
+@pytest.mark.asyncio
+async def test_one_undated_sale_does_not_hide_the_dated_ones(client):
+    deeds = await _history(client, {"saleHistory": [
+        {"buyerName": "NO DATE", "amount": {"saleAmt": 1000}},
+        {"buyerName": "LEE", "saleTransDate": "2016-5-18", "amount": {"saleAmt": 250000}},
+    ]})
+
+    assert [(deed.owner_name, deed.sale_date) for deed in deeds] == [("LEE", "2016-5-18"), ("NO DATE", None)]
+
+
 async def _tax_claim(client, *liens):
     with respx.mock:
         respx.get(LIEN_URL).mock(return_value=httpx.Response(200, json={"property": [{"liens": list(liens)}]}))
