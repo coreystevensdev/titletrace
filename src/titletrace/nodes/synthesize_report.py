@@ -95,6 +95,10 @@ def _count(name: str, rows: list, failed: list[str]) -> str:
     return "unavailable, the lookup failed" if name in failed else str(len(rows))
 
 
+def _amount(value: float | None) -> str:
+    return "amount unknown" if value is None else f"${value}"
+
+
 def _build_prompt(state: TraceState) -> str:
     parcel = state.get("parcel")
     liens = state.get("liens") or []
@@ -114,11 +118,11 @@ def _build_prompt(state: TraceState) -> str:
     ]
     for lien in liens:
         sections.append(
-            f"  - {lien.lien_type}: ${lien.amount or 'unknown'}, status={lien.status}, holder={lien.lienholder or 'unknown'}"
+            f"  - {lien.lien_type}: {_amount(lien.amount)}, status={lien.status}, holder={lien.lienholder or 'unknown'}"
         )
     sections.append(f"Encumbrances found: {_count('encumbrances', encumbrances, failed)}")
     sections.append(
-        f"Tax status: {'delinquent, $' + str(tax.balance_due) if tax and tax.is_delinquent else 'current' if tax else 'unavailable'}"
+        f"Tax status: {'delinquent, ' + _amount(tax.balance_due) if tax and tax.is_delinquent else 'current' if tax else 'unavailable'}"
     )
     sections.append(
         f"Property class: {zoning.zoning_code + ' (' + (zoning.zoning_description or '') + ')' if zoning else 'unavailable'}"

@@ -130,3 +130,20 @@ def test_an_esri_date_already_a_string_passes_through():
     assert _esri_date("2015-01-01") == "2015-01-01"
     assert _esri_date(None) is None
     assert _esri_date(1420070400000) == "2015-01-01"
+
+
+@pytest.mark.parametrize("zone, expected", [
+    ("AREA NOT INCLUDED", "Not mapped by FEMA, flood risk unknown"),
+    ("OPEN WATER", "See FEMA FIRM panel for full designation"),
+])
+def test_a_zone_that_is_words_is_not_read_as_its_first_letter(zone, expected):
+    from titletrace.clients.fema import _zone_description
+
+    assert _zone_description(zone) == expected
+
+
+@pytest.mark.parametrize("zone", ["A", "A99", "AE", "AH", "AO", "AR", "V", "VE"])
+def test_every_high_risk_zone_says_so(zone):
+    from titletrace.clients.fema import _zone_description
+
+    assert _zone_description(zone).startswith("High risk")

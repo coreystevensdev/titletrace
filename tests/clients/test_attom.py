@@ -43,7 +43,7 @@ async def test_fetch_parcel_attom_success(client):
                     "postal1": "08608",
                 },
                 "location": {"latitude": "40.221583", "longitude": "-74.762307"},
-                "lot": {"lotSize1": "8000"},
+                "lot": {"lotSize1": "0.1837", "lotSize2": "8000"},
                 "summary": {"yearBuilt": "1985", "propSubType": "SFR"},
                 "owner": {"owner1": {"fullName": "JOHNSON ALICE"}},
             }
@@ -427,3 +427,39 @@ async def test_a_bad_answer_is_a_failure_not_an_empty_result(answer):
         async with httpx.AsyncClient() as client:
             with pytest.raises((httpx.HTTPStatusError, httpx.RequestError)):
                 await search_liens_attom(client, "bad-answer", "NJ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", [
+    search_liens_attom,
+    search_encumbrances_attom,
+    fetch_lienholder_details_attom,
+    fetch_tax_claim_detail_attom,
+])
+async def test_an_answer_without_a_lien_list_is_a_failed_lookup(client, lookup):
+    with respx.mock:
+        respx.get(LIEN_URL).mock(
+            return_value=httpx.Response(200, json={"property": [{"identifier": {"apn": "NJ-001"}}]})
+        )
+        # The graph turns a RequestError into "unavailable". An empty list would
+        # go in the report as a property with no liens.
+        with pytest.raises(httpx.RequestError):
+            await lookup(client, "NJ-001", "NJ")
+
+
+@pytest.mark.asyncio
+async def test_reads_the_field_names_in_a_published_answer(client):
+    record = {
+        "identifier": {"apn": "2353-23-001"},
+        "address": {"line1": "4529 WINONA CT", "locality": "Denver", "countrySubd": "CO", "postal1": "80212"},
+        "summary": {"propclass": "Single Family Residence", "propsubtype": "RESIDENTIAL", "yearbuilt": 1953},
+        "lot": {"lotsize1": 0.17, "lotsize2": 7405},
+    }
+    with respx.mock:
+        respx.get(PARCEL_DETAIL_URL).mock(return_value=httpx.Response(200, json={"property": [record]}))
+        parcel = await fetch_parcel_attom(client, "4529 Winona Court", "Denver, CO 80212")
+        zoning = await fetch_zoning_attom(client, "4529 Winona Court", "Denver, CO 80212")
+
+    assert (parcel.city, parcel.state, parcel.zip_code) == ("Denver", "CO", "80212")
+    assert (parcel.lot_size_sqft, parcel.year_built, parcel.land_use) == (7405.0, 1953, "RESIDENTIAL")
+    assert (zoning.zoning_code, zoning.zoning_description) == ("RESIDENTIAL", "Single Family Residence")
